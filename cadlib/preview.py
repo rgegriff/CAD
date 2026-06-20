@@ -7,17 +7,31 @@ instead of a traceback, so a headless `cad build` or test run never blows up.
 from __future__ import annotations
 
 
-def show(*objs, alphas=None, names=None, **kwargs):
+def show(*objs, alphas=None, names=None, reset_camera=None, **kwargs):
     """Show objects in the OCP CAD Viewer.
 
     Pass `alphas=[1.0, 0.3, ...]` to make reference meshes translucent behind an
     opaque modeled solid. No-op (with a hint) if ocp_vscode isn't reachable.
+
+    By default the camera re-centers on the objects each call (keeps your
+    rotation/zoom but pans to frame them), so offset geometry never lands
+    off-screen. Pass `reset_camera=...` a Camera enum to override.
     """
     try:
         from ocp_vscode import show as _show
     except ImportError:
         print("[preview] ocp_vscode not installed — cannot preview.")
         return
+
+    if reset_camera is None:
+        try:
+            from ocp_vscode import Camera
+
+            reset_camera = Camera.CENTER
+        except Exception:
+            reset_camera = None
+    if reset_camera is not None:
+        kwargs["reset_camera"] = reset_camera
 
     if alphas is not None:
         kwargs["alphas"] = alphas
