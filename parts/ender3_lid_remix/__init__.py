@@ -20,8 +20,14 @@ Measured dimensions get filled into Params below as I pre-measure them.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import cadquery as cq
+
+REFERENCES = [
+    "references/right_lid_pin27_board_hump.stl",
+    "references/cableChain_link_v4.1.stl",
+]
 
 
 @dataclass
@@ -61,3 +67,20 @@ def build(p: Params | None = None) -> cq.Workplane:
     """
     p = p or Params()
     raise NotImplementedError("Implement build() — this part is yours to model.")
+
+
+def show():
+    """Preview: your solid (opaque) over the reference meshes (translucent).
+
+    Before build() exists, shows only the references so you can study them.
+    """
+    from cadlib import preview, reference
+
+    refs = [reference.load_reference(r) for r in REFERENCES if Path(r).exists()]
+    try:
+        obj = build(Params())
+    except NotImplementedError:
+        print("build() not implemented yet — showing reference meshes only.")
+        preview.show(*refs, alphas=[0.3] * len(refs))
+        return
+    preview.show_with_refs(obj, refs)
