@@ -1,32 +1,66 @@
 """Load STLs as *reference* geometry for the remodel workflow.
 
 We are not doing mesh booleans — STLs are imported only to look at and measure
-against while you model exact B-rep solids on top. An STL is read into an OCCT
-triangulated face (no surface, just the mesh) which the OCP viewer can display
-and CadQuery can give us a bounding box for.
+against while you model exact B-rep solids on top.
+
+The STL is rebuilt as a compound of real triangular faces so the OCP CAD Viewer
+can tessellate and display it (a triangulation-only face renders as nothing).
 """
 
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import cadquery as cq
 
 
+def _read_triangles(path: str | Path) -> list[tuple]:
+    """Parse an STL (ASCII or binary) into a list of (a, b, c) point triples."""
+    data = Path(path).read_bytes()
+    is_ascii = data[:5] == b"solid" and b"facet" in data[:1024].lower()
+    tris: list[tuple] = []
+
+    if is_ascii:
+        verts = []
+        for line in data.decode("latin-1").splitlines():
+            s = line.strip()
+            if s.startswith("vertex"):
+                _, x, y, z = s.split()[:4]
+                verts.append((float(x), float(y), float(z)))
+        for i in range(0, len(verts) - 2, 3):
+            tris.append((verts[i], verts[i + 1], verts[i + 2]))
+    else:
+        n = struct.unpack("<I", data[80:84])[0]
+        off = 84
+        for _ in range(n):
+            v = struct.unpack("<12fH", data[off : off + 50])
+            off += 50
+            tris.append(((v[3], v[4], v[5]), (v[6], v[7], v[8]), (v[9], v[10], v[11])))
+    return tris
+
+
 def load_reference(path: str | Path) -> cq.Shape:
-    """Read an STL file into a displayable (mesh-only) cq.Shape."""
-    path = str(path)
+    """Read an STL into a displayable cq.Shape (compound of triangle faces)."""
     from OCP.BRep import BRep_Builder
-    from OCP.RWStl import RWStl
-    from OCP.TopoDS import TopoDS_Face
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.gp import gp_Pnt
+    from OCP.TopoDS import TopoDS_Compound
 
-    # RWStl.ReadFile is exposed as a static method (the `_s` suffix in OCP).
-    reader = getattr(RWStl, "ReadFile_s", None) or RWStl.ReadFile
-    triangulation = reader(path)
+    builder = BRep_Builder()
+    comp = TopoDS_Compound()
+    builder.MakeCompound(comp)
 
-    face = TopoDS_Face()
-    BRep_Builder().MakeFace(face, triangulation)
-    return cq.Shape(face)
+    for a, b, c in _read_triangles(path):
+        poly = BRepBuilderAPI_MakePolygon(gp_Pnt(*a), gp_Pnt(*b), gp_Pnt(*c), True)
+        if not poly.IsDone():
+            continue  # skip degenerate triangle
+        face = BRepBuilderAPI_MakeFace(poly.Wire(), True)
+        if not face.IsDone():
+            continue
+        builder.Add(comp, face.Face())
+
+    return cq.Shape(comp)
 
 
 def bbox(path: str | Path) -> dict:
@@ -40,29 +74,6 @@ def bbox(path: str | Path) -> dict:
 
 
 def vertices(path: str | Path) -> list[tuple[float, float, float]]:
-    """Raw deduplicated vertices of an STL — handy for ad-hoc measuring.
-
-    Parses the STL directly (ASCII or binary) so it needs no OCCT round-trip.
-    """
-    import struct
-
-    data = Path(path).read_bytes()
-    is_ascii = data[:5] == b"solid" and b"facet" in data[:1024].lower()
-    pts: set[tuple[float, float, float]] = set()
-
-    if is_ascii:
-        for line in data.decode("latin-1").splitlines():
-            line = line.strip()
-            if line.startswith("vertex"):
-                _, x, y, z = line.split()[:4]
-                pts.add((float(x), float(y), float(z)))
-    else:
-        n = struct.unpack("<I", data[80:84])[0]
-        off = 84
-        for _ in range(n):
-            v = struct.unpack("<12fH", data[off : off + 50])
-            off += 50
-            pts.add((v[3], v[4], v[5]))
-            pts.add((v[6], v[7], v[8]))
-            pts.add((v[9], v[10], v[11]))
+    """Raw deduplicated vertices of an STL — handy for ad-hoc measuring."""
+    pts = {p for tri in _read_triangles(path) for p in tri}
     return sorted(pts)
