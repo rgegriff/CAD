@@ -1,0 +1,39 @@
+"""Preview helpers around ocp_vscode (the OCP CAD Viewer).
+
+`show()` degrades gracefully: if the viewer isn't running you get a printed hint
+instead of a traceback, so a headless `cad build` or test run never blows up.
+"""
+
+from __future__ import annotations
+
+
+def show(*objs, alphas=None, names=None, **kwargs):
+    """Show objects in the OCP CAD Viewer.
+
+    Pass `alphas=[1.0, 0.3, ...]` to make reference meshes translucent behind an
+    opaque modeled solid. No-op (with a hint) if ocp_vscode isn't reachable.
+    """
+    try:
+        from ocp_vscode import show as _show
+    except ImportError:
+        print("[preview] ocp_vscode not installed — cannot preview.")
+        return
+
+    if alphas is not None:
+        kwargs["alphas"] = alphas
+    if names is not None:
+        kwargs["names"] = names
+
+    try:
+        _show(*objs, **kwargs)
+    except Exception as exc:  # viewer not started / connection refused
+        print(f"[preview] OCP CAD Viewer not reachable ({exc}).")
+        print("  Start it via the VS Code 'OCP CAD Viewer' extension, or run:")
+        print("      python -m ocp_vscode")
+
+
+def show_with_refs(obj, refs, *, ref_alpha=0.3, **kwargs):
+    """Show a modeled object opaque with a list of reference shapes translucent."""
+    objs = [obj, *refs]
+    alphas = [1.0] + [ref_alpha] * len(refs)
+    show(*objs, alphas=alphas, **kwargs)
