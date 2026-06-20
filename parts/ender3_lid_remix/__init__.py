@@ -67,7 +67,7 @@ def build(p: Params | None = None) -> cq.Workplane:
     """
     p = p or Params()
     wp: cq.Workplane = cq.Workplane("XY")
-    wp.box(p.lid_w, p.lid_d, p.plate_t)
+    wp = wp.box(p.lid_w, p.lid_d, p.plate_t)
     return wp
 
 
@@ -78,7 +78,7 @@ def show():
     """
     from cadlib import preview, reference
 
-    refs = [reference.load_reference(r) for r in REFERENCES if Path(r).exists()]
+    refs = [reference.load_reference(r, center="xy") for r in REFERENCES if Path(r).exists()]
     try:
         obj = build(Params())
     except NotImplementedError:

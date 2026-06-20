@@ -40,8 +40,14 @@ def _read_triangles(path: str | Path) -> list[tuple]:
     return tris
 
 
-def load_reference(path: str | Path) -> cq.Shape:
-    """Read an STL into a displayable cq.Shape (compound of triangle faces)."""
+def load_reference(path: str | Path, center: bool | str = False) -> cq.Shape:
+    """Read an STL into a displayable cq.Shape (compound of triangle faces).
+
+    `center` re-positions the mesh so you can overlay it on origin-modeled geometry:
+        False   -> leave in its original (case) coordinate frame
+        "xy"    -> center the footprint on X/Y, keep Z (part still rests on z=0)
+        True    -> center the bounding box on the origin in all three axes
+    """
     from OCP.BRep import BRep_Builder
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
     from OCP.gp import gp_Pnt
@@ -60,7 +66,14 @@ def load_reference(path: str | Path) -> cq.Shape:
             continue
         builder.Add(comp, face.Face())
 
-    return cq.Shape(comp)
+    shape = cq.Shape(comp)
+    if center:
+        bb = shape.BoundingBox()
+        dx = -(bb.xmin + bb.xmax) / 2
+        dy = -(bb.ymin + bb.ymax) / 2
+        dz = 0.0 if center == "xy" else -(bb.zmin + bb.zmax) / 2
+        shape = shape.translate(cq.Vector(dx, dy, dz))
+    return shape
 
 
 def bbox(path: str | Path) -> dict:
