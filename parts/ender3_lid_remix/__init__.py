@@ -37,7 +37,7 @@ class Params:
     # --- lid base plate (reference bbox: 131 x 130 x 6) ---
     lid_w: float = 131.0
     lid_d: float = 130.0
-    plate_t: float = 2.0  # <measure> actual plate thickness (the 6mm includes the hump)
+    plate_t: float = 1.0  # <measure> actual plate thickness (the 6mm includes the hump)
 
     # --- mounting holes ---            <measure> positions + diameter
     # --- pin27 board hump ---          <measure> size + position
