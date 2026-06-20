@@ -37,7 +37,7 @@ class Params:
     # --- lid base plate (reference bbox: 131 x 130 x 6) ---
     lid_w: float = 131.0
     lid_d: float = 130.0
-    plate_t: float = 0.0  # <measure> actual plate thickness (the 6mm includes the hump)
+    plate_t: float = 2.0  # <measure> actual plate thickness (the 6mm includes the hump)
 
     # --- mounting holes ---            <measure> positions + diameter
     # --- pin27 board hump ---          <measure> size + position
@@ -66,7 +66,9 @@ def build(p: Params | None = None) -> cq.Workplane:
     Ask me for measurements, selector help, or a review any time.
     """
     p = p or Params()
-    raise NotImplementedError("Implement build() — this part is yours to model.")
+    wp: cq.Workplane = cq.Workplane("XY")
+    wp.box(p.lid_w, p.lid_d, p.plate_t)
+    return wp
 
 
 def show():

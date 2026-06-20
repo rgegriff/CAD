@@ -54,6 +54,44 @@ def cmd_build(args) -> int:
     return 0
 
 
+def cmd_watch(args) -> int:
+    import subprocess
+    import sys
+    import time
+
+    name = args.name
+    registry.load_part(name)  # validate it exists before we start looping
+    watched = [Path("cadlib"), Path("parts") / name]
+
+    def snapshot():
+        return {
+            f: f.stat().st_mtime
+            for d in watched
+            for f in d.rglob("*.py")
+            if f.exists()
+        }
+
+    def run():
+        print(f"\n\033[2m--- python -m parts.{name} ---\033[0m")
+        subprocess.run([sys.executable, "-m", f"parts.{name}"])
+
+    run()
+    last = snapshot()
+    print(f"\nwatching {', '.join(str(d) for d in watched)} — save to refresh (Ctrl-C to stop)")
+    try:
+        while True:
+            time.sleep(0.4)
+            cur = snapshot()
+            if cur != last:
+                last = cur
+                time.sleep(0.15)  # let the editor finish writing
+                run()
+                last = snapshot()
+    except KeyboardInterrupt:
+        print("\nstopped watching.")
+    return 0
+
+
 _PART_INIT = '''\
 """{name} — implement build() to model this part."""
 
@@ -127,6 +165,10 @@ def main(argv=None) -> int:
     p_new = sub.add_parser("new", help="scaffold a new part")
     p_new.add_argument("name")
     p_new.set_defaults(func=cmd_new)
+
+    p_watch = sub.add_parser("watch", help="re-run a part's preview on every save")
+    p_watch.add_argument("name")
+    p_watch.set_defaults(func=cmd_watch)
 
     args = parser.parse_args(argv)
     return args.func(args)
