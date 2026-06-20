@@ -33,6 +33,10 @@ def show(*objs, alphas=None, names=None, reset_camera=None, **kwargs):
     if reset_camera is not None:
         kwargs["reset_camera"] = reset_camera
 
+    # CAD-standard navigation: orbit (fixed up-axis) instead of free trackball.
+    kwargs.setdefault("orbit_control", True)
+    kwargs.setdefault("up", "Z")
+
     if alphas is not None:
         kwargs["alphas"] = alphas
     if names is not None:
