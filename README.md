@@ -19,12 +19,16 @@ cad list                 # list parts
 cad show <part>          # preview in the OCP CAD Viewer
 cad build [parts...]     # export to build/  (--formats step stl 3mf dxf)
 cad new <part>           # scaffold a new part
+cad watch <part>         # re-run a part's preview on every save
+cad viewer start|stop|status   # manage the OCP CAD Viewer (--port, default 3939)
 ```
 
 ## Preview
 
-Start the viewer first (VS Code "OCP CAD Viewer" extension, or `python -m ocp_vscode`),
-then `cad show <part>` or `python -m parts.<part>`.
+Start the viewer with `cad viewer start` (a standalone `python -m ocp_vscode` on
+port 3939, orbit nav, Z-up — also registers the port so `cad show` connects cleanly),
+or use the VS Code "OCP CAD Viewer" extension. Then `cad show <part>`, `cad watch <part>`,
+or `python -m parts.<part>`.
 
 ## Layout
 

@@ -92,6 +92,62 @@ def cmd_watch(args) -> int:
     return 0
 
 
+def cmd_viewer(args) -> int:
+    import os
+    import signal
+    import subprocess
+    import sys
+
+    pidfile = Path.home() / ".cache" / "cad" / "ocp_viewer.pid"
+
+    def running_pid():
+        if pidfile.exists():
+            try:
+                pid = int(pidfile.read_text().strip())
+                os.kill(pid, 0)  # raises if the process is gone
+                return pid
+            except (ValueError, ProcessLookupError, PermissionError):
+                pidfile.unlink(missing_ok=True)
+        return None
+
+    if args.action == "status":
+        pid = running_pid()
+        print(f"OCP viewer running (pid {pid})" if pid else "OCP viewer not running")
+        return 0
+
+    if args.action == "start":
+        if pid := running_pid():
+            print(f"OCP viewer already running (pid {pid}). `cad viewer stop` first to restart.")
+            return 0
+        pidfile.parent.mkdir(parents=True, exist_ok=True)
+        logpath = pidfile.with_name("ocp_viewer.log")
+        log = open(logpath, "w")
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "ocp_vscode",
+             "--port", str(args.port), "--control", "orbit", "--up", "Z"],
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        pidfile.write_text(str(proc.pid))
+        print(f"started OCP viewer (pid {proc.pid}) on port {args.port}")
+        print(f"  log:  {logpath}")
+        print(f"  open: http://127.0.0.1:{args.port}/viewer  (if it doesn't auto-open)")
+        return 0
+
+    if args.action == "stop":
+        pid = running_pid()
+        if not pid:
+            print("OCP viewer not running")
+            return 0
+        try:
+            os.killpg(os.getpgid(pid), signal.SIGTERM)  # kill the whole session
+        except ProcessLookupError:
+            pass
+        pidfile.unlink(missing_ok=True)
+        print(f"stopped OCP viewer (pid {pid})")
+        return 0
+    return 0
+
+
 _PART_INIT = '''\
 """{name} — implement build() to model this part."""
 
@@ -169,6 +225,11 @@ def main(argv=None) -> int:
     p_watch = sub.add_parser("watch", help="re-run a part's preview on every save")
     p_watch.add_argument("name")
     p_watch.set_defaults(func=cmd_watch)
+
+    p_viewer = sub.add_parser("viewer", help="start/stop the OCP CAD Viewer")
+    p_viewer.add_argument("action", choices=["start", "stop", "status"])
+    p_viewer.add_argument("--port", type=int, default=3939, help="viewer port (default: 3939)")
+    p_viewer.set_defaults(func=cmd_viewer)
 
     args = parser.parse_args(argv)
     return args.func(args)
