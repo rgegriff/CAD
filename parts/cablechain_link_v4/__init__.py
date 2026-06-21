@@ -31,6 +31,19 @@ class Params:
     """Named dimensions (mm). Reference bbox: 24 (X) x 28 (Y) x 12 (Z)."""
 
     # Fill these in as you measure / overlay.
+    base_depth: float = 12.308
+    base_width: float = 10.36
+    base_thickness: float = 1.640
+    base_hole_depth: float = 8.448
+    base_hole_width: float = 6.372
+    #base_hole_depth: float = 3
+    #base_hole_width: float = 3
+    _base_hole_y_neg_dist: float = 1.408
+    _base_hole_x_neg_dist: float = 1.038
+    base_hole_y_pos: float = 0
+    base_hole_x_pos: float = (-_base_hole_x_neg_pos/2)
+    base_translate_y: float = -1.802
+    base_translate_x: float = base_width/2
     pass
 
 
@@ -41,7 +54,32 @@ def build(p: Params | None = None) -> cq.Workplane:
     revolve/loft/fillet work and fewer flat boxes. Ping me for measurements.
     """
     p = p or Params()
-    raise NotImplementedError("Implement build() — this part is yours to model.")
+    base = (cq
+        .Workplane("XY")
+        .box(p.base_width, p.base_depth, p.base_thickness)
+        .edges(">Y and >Z")
+        .chamfer(1.044) 
+        .pushPoints([
+            (
+                p.base_hole_x_pos,
+                p.base_hole_y_pos,
+                0
+            )
+        ])
+        .rect(p.base_hole_width, p.base_hole_depth)
+        .cutThruAll()
+        #.translate(
+        #    cq.Vector(
+        #        p.base_translate_x,
+        #        p.base_translate_y,
+        #        0
+        #    )
+        #)
+    )
+
+    return base.translate(
+        cq.Vector(0, 0, p.base_thickness/2)
+    )#.mirror("YZ", union=True)
 
 
 def show():

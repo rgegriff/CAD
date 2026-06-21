@@ -43,6 +43,16 @@ def show(*objs, alphas=None, names=None, reset_camera=None, **kwargs):
     if names is not None:
         kwargs["names"] = names
 
+    # Disable the measure tool before re-rendering. An active measurement holds a
+    # reference to geometry that changes on reload, which crashes the viewer — so
+    # we clear it every push instead of relying on you to remember.
+    try:
+        from ocp_vscode import set_viewer_config
+
+        set_viewer_config(analysis_tool="off")
+    except Exception:
+        pass
+
     try:
         _show(*objs, **kwargs)
     except Exception as exc:  # viewer not started / connection refused
