@@ -1,7 +1,7 @@
 import pytest
 
 from cadlib import testing
-from parts.ender3_lid_remix import Params, build
+from parts.right_lid_pin27_board_hump import Params, build
 
 
 def test_builds_valid():
