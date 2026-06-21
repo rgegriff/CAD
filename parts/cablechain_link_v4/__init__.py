@@ -39,9 +39,9 @@ class Params:
     #base_hole_depth: float = 3
     #base_hole_width: float = 3
     _base_hole_y_neg_dist: float = 1.408
-    _base_hole_x_neg_dist: float = 1.038
-    base_hole_y_pos: float = 0
-    base_hole_x_pos: float = (-_base_hole_x_neg_pos/2)
+    _base_hole_x_neg_dist: float = 2.950
+    base_hole_y_pos: float = (base_depth/2 - base_hole_depth/2) - _base_hole_y_neg_dist
+    base_hole_x_pos: float = (base_width/2 - base_hole_width/2) - _base_hole_x_neg_dist
     base_translate_y: float = -1.802
     base_translate_x: float = base_width/2
     pass
@@ -68,13 +68,13 @@ def build(p: Params | None = None) -> cq.Workplane:
         ])
         .rect(p.base_hole_width, p.base_hole_depth)
         .cutThruAll()
-        #.translate(
-        #    cq.Vector(
-        #        p.base_translate_x,
-        #        p.base_translate_y,
-        #        0
-        #    )
-        #)
+        .translate(
+            cq.Vector(
+                p.base_translate_x,
+                p.base_translate_y,
+                0
+            )
+        )
     )
 
     return base.translate(

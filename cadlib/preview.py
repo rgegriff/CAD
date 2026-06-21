@@ -6,6 +6,12 @@ instead of a traceback, so a headless `cad build` or test run never blows up.
 
 from __future__ import annotations
 
+import time
+
+# Pause after disabling the measure tool so the viewer applies it before the
+# geometry reload arrives — without this beat the reload can still race it.
+_MEASURE_RESET_DELAY = 0.75
+
 
 def show(*objs, alphas=None, names=None, reset_camera=None, **kwargs):
     """Show objects in the OCP CAD Viewer.
@@ -50,6 +56,7 @@ def show(*objs, alphas=None, names=None, reset_camera=None, **kwargs):
         from ocp_vscode import set_viewer_config
 
         set_viewer_config(analysis_tool="off")
+        time.sleep(_MEASURE_RESET_DELAY)  # let the viewer apply it before reload
     except Exception:
         pass
 
