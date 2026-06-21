@@ -12,6 +12,10 @@ import time
 # geometry reload arrives — without this beat the reload can still race it.
 _MEASURE_RESET_DELAY = 0.75
 
+# Default translucency of reference meshes (0 = invisible, 1 = opaque). Tweak this
+# and save — the watcher re-renders immediately so you can dial in the contrast.
+REFERENCE_ALPHA = 0.3
+
 
 def show(*objs, alphas=None, names=None, reset_camera=None, **kwargs):
     """Show objects in the OCP CAD Viewer.
@@ -68,7 +72,7 @@ def show(*objs, alphas=None, names=None, reset_camera=None, **kwargs):
         print("      python -m ocp_vscode")
 
 
-def show_with_refs(obj, refs, *, ref_alpha=0.3, **kwargs):
+def show_with_refs(obj, refs, *, ref_alpha=REFERENCE_ALPHA, **kwargs):
     """Show a modeled object opaque with a list of reference shapes translucent."""
     objs = [obj, *refs]
     alphas = [1.0] + [ref_alpha] * len(refs)

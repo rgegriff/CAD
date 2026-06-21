@@ -38,7 +38,7 @@ class Params:
     base_hole_width: float = 6.372
     #base_hole_depth: float = 3
     #base_hole_width: float = 3
-    _base_hole_y_neg_dist: float = 1.408
+    _base_hole_y_neg_dist: float = 2.451
     _base_hole_x_neg_dist: float = 2.950
     base_hole_y_pos: float = (base_depth/2 - base_hole_depth/2) - _base_hole_y_neg_dist
     base_hole_x_pos: float = (base_width/2 - base_hole_width/2) - _base_hole_x_neg_dist
@@ -79,7 +79,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     return base.translate(
         cq.Vector(0, 0, p.base_thickness/2)
-    )#.mirror("YZ", union=True)
+    ).mirror("YZ", union=True)
 
 
 def show():
