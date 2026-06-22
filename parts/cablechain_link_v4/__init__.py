@@ -44,8 +44,21 @@ class Params:
     base_hole_x_pos: float = (base_width/2 - base_hole_width/2) - _base_hole_x_neg_dist
     base_translate_y: float = -1.802
     base_translate_x: float = base_width/2
-    pass
+    
+    wheel_thickness: float = 1.640
+    wheel_outer_rad: float = 12/2
+    
+    inner_wheel_x_pos: float = 9.340
+    inner_wheel_y_pos: float = -8.0
+    outer_wheel_x_pos: float = 11.18
+    outer_wheel_y_pos: float = 8
 
+    knuckle_width: float = 1.840
+    knuckle_outside_rad: float = 2/2
+    knuckle_inside_rad: float = 4.12/2
+    knuckle_scale_factor: float = 1.145250
+
+    outside_strut_height: float = 5.5
 
 def build(p: Params | None = None) -> cq.Workplane:
     """Build the cable-chain link.  <-- YOU implement this.
@@ -57,7 +70,8 @@ def build(p: Params | None = None) -> cq.Workplane:
     base = (cq
         .Workplane("XY")
         .box(p.base_width, p.base_depth, p.base_thickness)
-        .edges(">Y and >Z")
+            .edges(">Y and >Z")
+
         .chamfer(1.044) 
         .pushPoints([
             (
@@ -77,10 +91,86 @@ def build(p: Params | None = None) -> cq.Workplane:
         )
     )
 
-    return base.translate(
-        cq.Vector(0, 0, p.base_thickness/2)
+
+    inner_knuckle = (
+        cq
+        .Workplane("YZ")
+        .circle(p.knuckle_inside_rad)
+        .workplane(offset=p.knuckle_width)
+        .circle(p.knuckle_outside_rad)
+        .loft(ruled=True)
+    )
+
+    outer_knuckle = (
+        cq
+        .Workplane("YZ")
+        .circle(p.knuckle_inside_rad*p.knuckle_scale_factor)
+        .workplane(offset=p.knuckle_width)
+        .circle(p.knuckle_outside_rad*p.knuckle_scale_factor)
+        .loft(ruled=True)
+    )
+
+
+    inner_wheel = (
+        cq.Assembly()
+        .add(
+            cq.Workplane("YZ")
+            .cylinder(p.wheel_thickness, p.wheel_outer_rad)
+            .translate(
+                cq.Vector(
+                    p.inner_wheel_x_pos,
+                    p.inner_wheel_y_pos,
+                    p.wheel_outer_rad
+                )
+            ),
+            name="wheel"
+        )
+        .add(inner_knuckle, name="knuckle")
+        .constrain("wheel@faces@>X", "knuckle@faces@<X", "Plane")
+        .solve()
+    ).toCompound()
+
+    outer_wheel = (
+        cq.Workplane("YZ")
+        .cylinder(p.wheel_thickness, p.wheel_outer_rad)
+    )
+    dx = outer_wheel.faces("<X").val().Center().x - inner_knuckle.faces("<X").val().Center().x
+    outer_wheel = outer_wheel.cut(outer_knuckle.translate((dx,0,0))).translate(
+        cq.Vector(
+            p.outer_wheel_x_pos,
+            p.outer_wheel_y_pos,
+            p.wheel_outer_rad
+        )
+    )
+
+    #4.581
+
+
+    result = (cq.Workplane("XY")
+        .union(
+            base.translate(
+                cq.Vector(0, 0, p.base_thickness/2)
+            ),
+        )
+        .union(inner_wheel)
+        .union(outer_wheel)
+        .union(
+            cq.Workplane("XY")
+              .box(p.wheel_thickness, 16, p.outside_strut_height)
+              .translate((
+                p.base_width+p.wheel_thickness/2,
+                0,
+                p.outside_strut_height/2
+              )
+            )
+        )
+        .clean()
+        .edges(">X and >Z or >X and <Z").fillet(.422)
+
     ).mirror("YZ", union=True)
 
+
+    return result
 
 def show():
     """Preview your solid (opaque) over the translucent reference mesh."""
