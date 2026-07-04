@@ -54,6 +54,7 @@ def show():
     probe = (
         reference.load_reference(REFERENCES[1], center="xy")
         .rotate(cq.Vector(0, 0, 0), cq.Vector(1, 0, 0), 90)
+        .rotate(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), 90)
         .translate(cq.Vector(0, 0, 14.62))  # pin tip (dome) on z=0
     )
     refs = [base_ref, probe]
