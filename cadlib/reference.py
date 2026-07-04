@@ -41,32 +41,38 @@ def _read_triangles(path: str | Path) -> list[tuple]:
 
 
 def load_reference(path: str | Path, center: bool | str = False) -> cq.Shape:
-    """Read an STL into a displayable cq.Shape (compound of triangle faces).
+    """Read an STL or STEP into a displayable cq.Shape.
 
-    `center` re-positions the mesh so you can overlay it on origin-modeled geometry:
-        False   -> leave in its original (case) coordinate frame
+    STL -> compound of triangle faces (mesh-only). STEP -> exact B-rep, so
+    faces/edges/holes can be measured precisely in the viewer.
+
+    `center` re-positions the shape so you can overlay it on origin-modeled geometry:
+        False   -> leave in its original coordinate frame
         "xy"    -> center the footprint on X/Y, keep Z (part still rests on z=0)
         True    -> center the bounding box on the origin in all three axes
     """
-    from OCP.BRep import BRep_Builder
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
-    from OCP.gp import gp_Pnt
-    from OCP.TopoDS import TopoDS_Compound
+    if str(path).lower().endswith((".step", ".stp")):
+        shape = cq.importers.importStep(str(path)).val()
+    else:
+        from OCP.BRep import BRep_Builder
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+        from OCP.gp import gp_Pnt
+        from OCP.TopoDS import TopoDS_Compound
 
-    builder = BRep_Builder()
-    comp = TopoDS_Compound()
-    builder.MakeCompound(comp)
+        builder = BRep_Builder()
+        comp = TopoDS_Compound()
+        builder.MakeCompound(comp)
 
-    for a, b, c in _read_triangles(path):
-        poly = BRepBuilderAPI_MakePolygon(gp_Pnt(*a), gp_Pnt(*b), gp_Pnt(*c), True)
-        if not poly.IsDone():
-            continue  # skip degenerate triangle
-        face = BRepBuilderAPI_MakeFace(poly.Wire(), True)
-        if not face.IsDone():
-            continue
-        builder.Add(comp, face.Face())
+        for a, b, c in _read_triangles(path):
+            poly = BRepBuilderAPI_MakePolygon(gp_Pnt(*a), gp_Pnt(*b), gp_Pnt(*c), True)
+            if not poly.IsDone():
+                continue  # skip degenerate triangle
+            face = BRepBuilderAPI_MakeFace(poly.Wire(), True)
+            if not face.IsDone():
+                continue
+            builder.Add(comp, face.Face())
 
-    shape = cq.Shape(comp)
+        shape = cq.Shape(comp)
     if center:
         bb = shape.BoundingBox()
         dx = -(bb.xmin + bb.xmax) / 2
