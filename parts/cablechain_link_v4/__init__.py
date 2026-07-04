@@ -175,8 +175,8 @@ def build(p: Params | None = None) -> cq.Workplane:
         .polyline([
             (-3.9, 0.0),
             (-3.5, 1.45), (-3.0, 2.05), (-2.5, 2.77), (-2.0, 3.82),
-            (-1.7, 4.5),
-            (-1.7, 0.0),
+            (-1.55, 4.8),  # overlaps the wedge front (y=-1.6) — no seam slit
+            (-1.55, 0.0),
         ])
         .close()
         .extrude(0.2)
