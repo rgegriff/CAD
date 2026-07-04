@@ -42,14 +42,25 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 
 def show():
-    """Preview your solid (opaque) over the translucent reference mesh."""
+    """Preview your solid (opaque) over the translucent references.
+
+    The probe STEP is authored lying down (+Y up); rotate it upright so the
+    pin points down (-Z), the front face looks toward -Y, and the pin tip
+    rests on z=0.
+    """
     from cadlib import preview, reference
 
-    refs = [reference.load_reference(r, center="xy") for r in REFERENCES if Path(r).exists()]
+    base_ref = reference.load_reference(REFERENCES[0], center="xy")
+    probe = (
+        reference.load_reference(REFERENCES[1], center="xy")
+        .rotate(cq.Vector(0, 0, 0), cq.Vector(1, 0, 0), 90)
+        .translate(cq.Vector(0, 0, 14.62))  # pin tip (dome) on z=0
+    )
+    refs = [base_ref, probe]
     try:
         obj = build(Params())
     except NotImplementedError:
-        print("build() not implemented yet — showing reference mesh only.")
+        print("build() not implemented yet — showing reference meshes only.")
         preview.show(*refs, alphas=[0.3] * len(refs))
         return
     preview.show_with_refs(obj, refs)
