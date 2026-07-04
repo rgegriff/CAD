@@ -121,79 +121,169 @@ def build(p: Params | None = None) -> cq.Workplane:
             )
         )
     )
-    # Inner-slab side profile (YZ), measured off the reference mesh by ray-probing:
-    # full-height block over the wheel (y -8..-5.4), snap-hook tower flat-topped at
-    # z=10.56, then a cantilevered lip with a sloped underside ending at y=1.95.
-    hook_profile = [
-        (-8.0, 0.0),  # under the wheel centre
-        (-1.55, 0.0),  # tower rear, at the floor
-        (-1.55, 2.20),  # rear face rises to the lip underside
-        (-1.0, 3.32),  # sloped underside of the lip...
-        (-0.5, 4.84),
-        (1.95, 4.84),  # flat underside out to the lip tip
-        (1.95, 10.56),  # lip tip, up to the hook top
-        (-5.4, 10.56),  # hook top, back toward the tall block
-        (-5.4, 12.0),  # step up to full height
-        (-8.0, 12.0),  # block top, back over the wheel centre
-    ]
-    hook = (
+    # --- Inner slab (x 8.52..10.16): block over the wheel + snap-hook tower.
+    # Side profile measured off the reference: tower flat-topped at z=10.56,
+    # full-height block behind it (y <= -5.15), tower rear face at y=-1.75.
+    tower = (
         cq.Workplane("YZ")
-        .polyline(hook_profile)
+        .polyline([
+            (-8.0, 0.0),
+            (-1.75, 0.0),
+            (-1.75, 10.56),
+            (-5.15, 10.56),
+            (-5.15, 12.0),
+            (-8.0, 12.0),
+        ])
         .close()
         .extrude(p.wheel_thickness)
         .translate(cq.Vector(p.inner_wheel_x_pos - p.wheel_thickness / 2, 0, 0))
     )
+
+    # Hook throat: the concave underside curve behind the tower (slab width).
+    throat = (
+        cq.Workplane("YZ")
+        .polyline([
+            (-1.75, 2.0),
+            (-1.5, 2.30), (-1.25, 2.77), (-1.0, 3.32), (-0.75, 4.14),
+            (-0.5, 5.86), (-0.3, 8.0), (-0.15, 10.56),
+            (-1.75, 10.56),
+        ])
+        .close()
+        .extrude(p.wheel_thickness)
+        .translate(cq.Vector(p.inner_wheel_x_pos - p.wheel_thickness / 2, 0, 0))
+    )
+
+    # Hook wedge + catch: the underside is a plane dropping toward +x at
+    # -2.6 mm/mm (the strengthening wedge into the body); spans past the slab
+    # out to x=10.5. The flex slot is cut out of this after the unions.
+    wedge = (
+        cq.Workplane("XZ")
+        .polyline([
+            (8.52, 6.86),
+            (10.5, 1.71),
+            (10.5, 10.56),
+            (8.52, 10.56),
+        ])
+        .close()
+        .extrude(3.55)  # XZ extrudes toward -Y
+        .translate(cq.Vector(0, 1.95, 0))  # -> spans y[-1.6, 1.95]
+    )
+
+    # Ramp continuation across the strip x[10.16,10.36] in front of the wedge.
+    strip_ramp = (
+        cq.Workplane("YZ")
+        .polyline([
+            (-3.9, 0.0),
+            (-3.5, 1.45), (-3.0, 2.05), (-2.5, 2.77), (-2.0, 3.82),
+            (-1.7, 4.5),
+            (-1.7, 0.0),
+        ])
+        .close()
+        .extrude(0.2)
+        .translate(cq.Vector(p.inner_wheel_x_pos + p.wheel_thickness / 2, 0, 0))
+    )
+
     # Seat the knuckle's <X face onto wheel_1's >X face (what the assembly
     # "Plane" constraint was doing), then union everything into one solid.
     knuckle_seated = inner_knuckle.translate(
         wheel_1.faces(">X").val().Center() - inner_knuckle.faces("<X").val().Center()
     )
-    inner_wheel = wheel_1.union(hook).union(knuckle_seated)
+    inner_wheel = (
+        wheel_1.union(tower).union(throat).union(wedge)
+        .union(strip_ramp).union(knuckle_seated)
+    )
 
     outer_wheel = (
         cq.Workplane("YZ")
         .cylinder(p.wheel_thickness, p.wheel_outer_rad)
+        .translate(
+            cq.Vector(
+                p.outer_wheel_x_pos,
+                p.outer_wheel_y_pos,
+                p.wheel_outer_rad
+            )
+        )
     )
-    dx = outer_wheel.faces("<X").val().Center().x - inner_knuckle.faces("<X").val().Center().x
-    outer_wheel = outer_wheel.cut(outer_knuckle.translate((dx,0,0))).translate(
+    # Socket for the mating link's knuckle — positioned here, but cut at the very
+    # end so it punches through the wheel AND the arm together (no interference).
+    socket = outer_knuckle.translate(
         cq.Vector(
-            p.outer_wheel_x_pos,
+            p.outer_wheel_x_pos - p.wheel_thickness / 2,
             p.outer_wheel_y_pos,
-            p.wheel_outer_rad
+            p.wheel_outer_rad,
         )
     )
 
-    #4.581
 
+    # Outer-slab arm (YZ profile, measured off the reference): front ramp
+    # tapering from the tip at y=-5.75 up to a flat top at 5.5, running
+    # rearward under the disk to its bottom tangent.
+    arm = (
+        cq.Workplane("YZ")
+        .polyline([
+            (-5.75, 0.0),
+            (-5.0, 0.38), (-4.5, 0.64), (-4.0, 1.04), (-3.5, 1.45),
+            (-3.0, 2.05), (-2.5, 2.77), (-2.0, 3.82), (-1.75, 4.65),
+            (-1.5, p.outside_strut_height),
+            (8.0, p.outside_strut_height),
+            (8.0, 0.0),
+        ])
+        .close()
+        .extrude(p.wheel_thickness)
+        .translate(cq.Vector(p.outer_wheel_x_pos - p.wheel_thickness / 2, 0, 0))
+    )
 
-    result = (cq.Workplane("XY")
-        .union(
-            base.translate(
-                cq.Vector(0, 0, p.base_thickness/2)
-            ),
+    # Swing clearance: the mating link's outer wheel (r=6 disc around the inner
+    # knuckle axis) must rotate freely — nothing past the inner slab face may
+    # sit inside that circle. Annular so the knuckle pin itself is spared.
+    swing_clearance = (
+        cq.Workplane("YZ")
+        .circle(p.wheel_outer_rad + 0.25)  # mating wheel r6 + print clearance
+        .circle(2.45)
+        .extrude(1.95)
+        .translate(
+            cq.Vector(
+                p.inner_wheel_x_pos + p.wheel_thickness / 2,
+                p.inner_wheel_y_pos,
+                p.wheel_outer_rad,
+            )
         )
+    )
+
+    # Flex slot through the hook wedge (opens outward: 0.7mm at x=9.6 to 3.8mm
+    # at x=10.55) — the relief that lets the snap catch deflect.
+    flex_slot = (
+        cq.Workplane("XZ")
+        .polyline([
+            (9.6, 8.11),
+            (10.55, 5.64),
+            (10.55, 9.43),
+            (9.6, 8.79),
+        ])
+        .close()
+        .extrude(3.9)
+        .translate(cq.Vector(0, 2.2, 0))  # spans y[-1.7, 2.2]
+    )
+
+    # The inner slab (wheel included) tops out at the hook height 10.56 for
+    # y > -5.15 — trims the wheel-disc bump above the tower.
+    tower_cap = (
+        cq.Workplane("XY")
+        .box(1.9, 7.9, 2.5, centered=False)
+        .translate(cq.Vector(8.45, -5.15, 10.56))
+    )
+
+    result = (
+        cq.Workplane("XY")
+        .union(base.translate(cq.Vector(0, 0, p.base_thickness / 2)))
         .union(inner_wheel)
         .union(outer_wheel)
-        .union(
-            # Outer-slab arm (YZ profile, measured off the reference): front ramp
-            # tapering from the tip at y=-5.75 up to a flat top at 5.5, running
-            # rearward until the outer wheel disk absorbs it.
-            cq.Workplane("YZ")
-            .polyline([
-                (-5.75, 0.0),
-                (-5.0, 0.38), (-4.5, 0.64), (-4.0, 1.04), (-3.5, 1.45),
-                (-3.0, 2.05), (-2.5, 2.77), (-2.0, 3.82), (-1.75, 4.65),
-                (-1.5, p.outside_strut_height),
-                (8.0, p.outside_strut_height),  # runs under the disk to its bottom tangent
-                (8.0, 0.0),
-            ])
-            .close()
-            .extrude(p.wheel_thickness)
-            .translate(cq.Vector(p.outer_wheel_x_pos - p.wheel_thickness / 2, 0, 0))
-        )
+        .union(arm)
+        .cut(socket)
+        .cut(swing_clearance)
+        .cut(flex_slot)
+        .cut(tower_cap)
         .clean()
-        .edges(">X and >Z or >X and <Z").fillet(.422)
-
     ).mirror("YZ", union=True)
 
 
