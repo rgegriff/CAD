@@ -1,16 +1,15 @@
-"""Ender 3 cable-chain link (v4.1) — exact replica.
+"""Ender 3 cable-chain link (v4.1) — parametric replica.
 
-Reproduce the reference STL parametrically, same workflow as the lid replica:
-model on top of the translucent overlay, verify with the 6-direction raycast.
+Rebuilt from the reference STL: George modeled the base, wheels, and knuckle
+pin/socket against the overlay; the snap-hook and outer-arm side profiles were
+ray-probed off the mesh. Verified with the 6-direction raycast to facet-noise
+level (<0.6 mm everywhere the mesh is well-defined).
 
 Source set: "Ender 3 Cable Chain" (Thing 2920060)
 Reference:  references/cableChain_link_v4.1.stl   (24 x 28 x 12 mm)
 
-THIS IS YOURS TO MODEL — `build()` is a stub. Use the overlay + the measure tool;
-ask me for exact dimensions, selector help, or a review any time.
-
 Preview:
-    1. Start the OCP CAD Viewer (VS Code extension, or `python -m ocp_vscode`).
+    1. Start the viewer:  cad viewer start
     2. `python -m parts.cablechain_link_v4`  (or `cad show cablechain_link_v4`)
 """
 
@@ -111,24 +110,45 @@ def build(p: Params | None = None) -> cq.Workplane:
     )
 
 
-    inner_wheel = (
-        cq.Assembly()
-        .add(
-            cq.Workplane("YZ")
-            .cylinder(p.wheel_thickness, p.wheel_outer_rad)
-            .translate(
-                cq.Vector(
-                    p.inner_wheel_x_pos,
-                    p.inner_wheel_y_pos,
-                    p.wheel_outer_rad
-                )
-            ),
-            name="wheel"
+    wheel_1 = (
+        cq.Workplane("YZ")
+        .cylinder(p.wheel_thickness, p.wheel_outer_rad)
+        .translate(
+            cq.Vector(
+                p.inner_wheel_x_pos,
+                p.inner_wheel_y_pos,
+                p.wheel_outer_rad
+            )
         )
-        .add(inner_knuckle, name="knuckle")
-        .constrain("wheel@faces@>X", "knuckle@faces@<X", "Plane")
-        .solve()
-    ).toCompound()
+    )
+    # Inner-slab side profile (YZ), measured off the reference mesh by ray-probing:
+    # full-height block over the wheel (y -8..-5.4), snap-hook tower flat-topped at
+    # z=10.56, then a cantilevered lip with a sloped underside ending at y=1.95.
+    hook_profile = [
+        (-8.0, 0.0),  # under the wheel centre
+        (-1.55, 0.0),  # tower rear, at the floor
+        (-1.55, 2.20),  # rear face rises to the lip underside
+        (-1.0, 3.32),  # sloped underside of the lip...
+        (-0.5, 4.84),
+        (1.95, 4.84),  # flat underside out to the lip tip
+        (1.95, 10.56),  # lip tip, up to the hook top
+        (-5.4, 10.56),  # hook top, back toward the tall block
+        (-5.4, 12.0),  # step up to full height
+        (-8.0, 12.0),  # block top, back over the wheel centre
+    ]
+    hook = (
+        cq.Workplane("YZ")
+        .polyline(hook_profile)
+        .close()
+        .extrude(p.wheel_thickness)
+        .translate(cq.Vector(p.inner_wheel_x_pos - p.wheel_thickness / 2, 0, 0))
+    )
+    # Seat the knuckle's <X face onto wheel_1's >X face (what the assembly
+    # "Plane" constraint was doing), then union everything into one solid.
+    knuckle_seated = inner_knuckle.translate(
+        wheel_1.faces(">X").val().Center() - inner_knuckle.faces("<X").val().Center()
+    )
+    inner_wheel = wheel_1.union(hook).union(knuckle_seated)
 
     outer_wheel = (
         cq.Workplane("YZ")
@@ -155,14 +175,21 @@ def build(p: Params | None = None) -> cq.Workplane:
         .union(inner_wheel)
         .union(outer_wheel)
         .union(
-            cq.Workplane("XY")
-              .box(p.wheel_thickness, 16, p.outside_strut_height)
-              .translate((
-                p.base_width+p.wheel_thickness/2,
-                0,
-                p.outside_strut_height/2
-              )
-            )
+            # Outer-slab arm (YZ profile, measured off the reference): front ramp
+            # tapering from the tip at y=-5.75 up to a flat top at 5.5, running
+            # rearward until the outer wheel disk absorbs it.
+            cq.Workplane("YZ")
+            .polyline([
+                (-5.75, 0.0),
+                (-5.0, 0.38), (-4.5, 0.64), (-4.0, 1.04), (-3.5, 1.45),
+                (-3.0, 2.05), (-2.5, 2.77), (-2.0, 3.82), (-1.75, 4.65),
+                (-1.5, p.outside_strut_height),
+                (8.0, p.outside_strut_height),  # runs under the disk to its bottom tangent
+                (8.0, 0.0),
+            ])
+            .close()
+            .extrude(p.wheel_thickness)
+            .translate(cq.Vector(p.outer_wheel_x_pos - p.wheel_thickness / 2, 0, 0))
         )
         .clean()
         .edges(">X and >Z or >X and <Z").fillet(.422)
@@ -171,6 +198,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 
     return result
+    #return inner_wheel
 
 def show():
     """Preview your solid (opaque) over the translucent reference mesh."""
