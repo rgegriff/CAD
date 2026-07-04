@@ -238,7 +238,7 @@ def build(p: Params | None = None) -> cq.Workplane:
     # sit inside that circle. Annular so the knuckle pin itself is spared.
     swing_clearance = (
         cq.Workplane("YZ")
-        .circle(p.wheel_outer_rad + 0.25)  # mating wheel r6 + print clearance
+        .circle(p.wheel_outer_rad + 0.363)  # mating wheel r6 + print clearance
         .circle(2.45)
         .extrude(1.95)
         .translate(
@@ -249,6 +249,9 @@ def build(p: Params | None = None) -> cq.Workplane:
             )
         )
     )
+
+    base = base.translate(cq.Vector(0, 0, p.base_thickness / 2))
+    base = base.cut(swing_clearance)
 
     # Flex slot through the hook wedge (opens outward: 0.7mm at x=9.6 to 3.8mm
     # at x=10.55) — the relief that lets the snap catch deflect.
@@ -275,7 +278,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     result = (
         cq.Workplane("XY")
-        .union(base.translate(cq.Vector(0, 0, p.base_thickness / 2)))
+        .union(base)
         .union(inner_wheel)
         .union(outer_wheel)
         .union(arm)
@@ -288,7 +291,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 
     return result
-    #return inner_wheel
+    return swing_clearance
 
 def show():
     """Preview your solid (opaque) over the translucent reference mesh."""
