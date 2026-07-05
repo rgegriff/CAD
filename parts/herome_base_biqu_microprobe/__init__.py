@@ -66,17 +66,23 @@ class Params:
     # above the boss cylinder; also the cap of material over the hole end.
     dome_h: float = 1.6
 
-    # Wire channel above the probe's back connector block. The cable is a
-    # ribbon, so instead of rising into the cavity (split in two by the hotend
-    # core) the channel goes up just past the block, then a ramp clips the
-    # bottom-back corner so the ribbon curves backward and exits flat along
-    # the base underside toward the hotend loom.
-    # Channel ceiling stays BELOW the airway floor (skin spans z 24.9-26.5
-    # beside the core) so no holes open into the air path; the ribbon has
-    # ~1.7mm of headroom over the block (top at 24.06) to make the bend.
+    # Wire channel above the probe's back connector block. The ribbon rises
+    # past the block, bends sideways, and climbs an enclosed conduit through
+    # the fan plenum, exiting above the z=38-39.5 shelf into the fan cavity —
+    # far from the heat block. (v1 curved it along the underside; the heat
+    # block melted the insulation. Ask George how he knows.)
     wire_clearance: float = 0.4
     wire_channel_top: float = 25.8
-    wire_ramp_run: float = 4.8  # how far back (+y) the corner ramp reaches
+
+    # Conduit: interior channel bounds (one side of the hotend core pillar,
+    # which spans x±2 up there), top of the run, and wall thickness where it
+    # crosses the pressurized plenum.
+    conduit_x0: float = 2.6
+    conduit_x1: float = 7.4
+    conduit_y0: float = -7.3
+    conduit_y1: float = -4.3
+    conduit_top: float = 41.0
+    conduit_wall: float = 1.2
 
     # Roof plate sealing the pocket from the airway above: thickness above the
     # flange plane, and how far past the pocket outline it bonds into the
@@ -231,19 +237,31 @@ def build(p: Params | None = None) -> cq.Workplane:
         p.wire_channel_top - bzmin,
         cq.Vector(bxmin, ffb.ymax - 0.3, bzmin),
     )
-    # Corner ramp: triangular wedge from the channel's back wall at the top,
-    # sloping down/backward to below the base underside.
-    z_bot = 24.6
-    wire_ramp = (
-        cq.Workplane("YZ")
-        .polyline([
-            (bymax, p.wire_channel_top),
-            (bymax + p.wire_ramp_run, z_bot),
-            (bymax, z_bot),
-        ])
-        .close()
-        .extrude(bxmax - bxmin)
-        .translate(cq.Vector(bxmin, 0, 0))
+    # Conduit up through the fan plenum: enclosed tube (rounded outer, sealed
+    # from the airway) rising from the block channel, through the skin and the
+    # z=38-39.5 shelf, opening into the fan cavity above.
+    cw, ch = p.conduit_x1 - p.conduit_x0, p.conduit_y1 - p.conduit_y0
+    conduit_bore = (
+        cq.Workplane("XY", origin=(
+            (p.conduit_x0 + p.conduit_x1) / 2,
+            (p.conduit_y0 + p.conduit_y1) / 2,
+            24.0,
+        ))
+        .rect(cw, ch)
+        .extrude(p.conduit_top - 24.0)
+        .edges("|Z")
+        .fillet(1.0)
+    )
+    conduit_tube = (
+        cq.Workplane("XY", origin=(
+            (p.conduit_x0 + p.conduit_x1) / 2,
+            (p.conduit_y0 + p.conduit_y1) / 2,
+            25.5,
+        ))
+        .rect(cw + 2 * p.conduit_wall, ch + 2 * p.conduit_wall)
+        .extrude(39.0 - 25.5)  # skin bottom into the shelf — seals the plenum
+        .edges("|Z")
+        .fillet(1.8)
     )
 
     # Probe body clearance: subtract the posed probe itself so nothing on the
@@ -257,8 +275,8 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     result = meshops.cut_stl(
         REFERENCES[0],
-        [pocket, *holes, wire_channel, wire_ramp, *body_cuts],
-        center="xy", add=[roof, *bosses],
+        [pocket, *holes, wire_channel, conduit_bore, *body_cuts],
+        center="xy", add=[roof, *bosses, conduit_tube],
     )
     return cq.Workplane(obj=result)
 
