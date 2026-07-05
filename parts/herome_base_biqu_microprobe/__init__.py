@@ -78,6 +78,17 @@ class Params:
     wire_channel_top: float = 25.8
     wire_ramp_run: float = 4.8  # how far back (+y) the corner ramp reaches
 
+    # Roof plate sealing the pocket from the airway above: thickness above the
+    # flange plane, and how far past the pocket outline it bonds into the
+    # surrounding skin.
+    roof_thick: float = 1.0
+    roof_margin: float = 1.5
+
+    # Clearance around the whole probe body: the posed probe is subtracted
+    # from the base, dilated by this laterally and downward (not upward, so
+    # the flange still butts the seating plane).
+    body_clearance: float = 0.25
+
 
 def _posed_probe(p: Params) -> cq.Shape:
     """The MicroProbe STEP in its installed pose (upright, front to -X)."""
@@ -152,6 +163,19 @@ def build(p: Params | None = None) -> cq.Workplane:
         cq.Face.makeFromWires(outline), cq.Vector(0, 0, -(flange_top - 15.0))
     )
 
+    # Roof: the seating plane sits 0.74mm above the airway floor, so the bare
+    # pocket would open into the air path across its whole footprint. Fuse a
+    # plate over the pocket outline (plus a bonding margin reaching down into
+    # the surrounding skin); the pocket cut then leaves its underside exactly
+    # at the flange plane — a full sealed ceiling for the probe to seat on.
+    roof_outline = _flange_top_face(probe).outerWire().offset2D(
+        p.pocket_clearance + p.roof_margin
+    )[0]
+    roof = cq.Solid.extrudeLinear(
+        cq.Face.makeFromWires(roof_outline).translate(cq.Vector(0, 0, -1.05)),
+        cq.Vector(0, 0, p.roof_thick + 1.05),
+    )
+
     # Heat-set insert holes, butting the flange seating plane, one per slot —
     # each wrapped in a boss so the insert has full-depth material to grip.
     # Hole gets the kit's entry chamfer; boss gets the kit's aero dome.
@@ -222,9 +246,19 @@ def build(p: Params | None = None) -> cq.Workplane:
         .translate(cq.Vector(bxmin, 0, 0))
     )
 
+    # Probe body clearance: subtract the posed probe itself so nothing on the
+    # base intersects it — dilated by translated copies (a cheap Minkowski)
+    # sideways and down, but not up: the flange must still seat.
+    c = p.body_clearance
+    body_cuts = [probe] + [
+        probe.translate(cq.Vector(dx, dy, dz))
+        for dx, dy, dz in [(c, 0, 0), (-c, 0, 0), (0, c, 0), (0, -c, 0), (0, 0, -c)]
+    ]
+
     result = meshops.cut_stl(
-        REFERENCES[0], [pocket, *holes, wire_channel, wire_ramp],
-        center="xy", add=bosses,
+        REFERENCES[0],
+        [pocket, *holes, wire_channel, wire_ramp, *body_cuts],
+        center="xy", add=[roof, *bosses],
     )
     return cq.Workplane(obj=result)
 
