@@ -85,6 +85,11 @@ class Params:
     conduit_top: float = 64.5
     conduit_wall: float = 1.2
 
+    # The chimney severs the fan-post fin that tied the shelf to the top
+    # block. Trim the leftover stub and replace the connection with two
+    # wishbone legs curving around the cable channel's left/right sides.
+    fan_leg_r: float = 2.0
+
     # Roof plate sealing the pocket from the airway above: thickness above the
     # flange plane, and how far past the pocket outline it bonds into the
     # surrounding skin.
@@ -274,10 +279,32 @@ def build(p: Params | None = None) -> cq.Workplane:
         for dx, dy, dz in [(c, 0, 0), (-c, 0, 0), (0, c, 0), (0, -c, 0), (0, 0, -c)]
     ]
 
+    # The chimney severed the fan-post fin. Trim the stub it left hanging from
+    # the top block (in front of the bore)...
+    stub_trim = cq.Solid.makeBox(
+        5.0, 1.8, 12.6, cq.Vector(-2.5, p.conduit_y1 - 0.05, 39.5)
+    )
+    # ...and restore the shelf->block connection as two wishbone legs curving
+    # around the cable channel (clear of the bore at x ±6.15 and of the cavity
+    # side walls at x ±11.9).
+    legs = []
+    for s in (1, -1):
+        path = (
+            cq.Workplane("XZ")
+            .moveTo(s * 8.5, 52.5)
+            .threePointArc((s * 9.2, 45.8), (s * 8.8, 39.0))
+        )
+        legs.append(
+            cq.Workplane("XY", origin=(s * 8.5, 0, 52.5))
+            .circle(p.fan_leg_r)
+            .sweep(path)
+            .translate(cq.Vector(0, -5.5, 0))
+        )
+
     result = meshops.cut_stl(
         REFERENCES[0],
-        [pocket, *holes, wire_channel, conduit_bore, *body_cuts],
-        center="xy", add=[roof, *bosses, conduit_tube],
+        [pocket, *holes, wire_channel, conduit_bore, stub_trim, *body_cuts],
+        center="xy", add=[roof, *bosses, conduit_tube, *legs],
     )
     return cq.Workplane(obj=result)
 
