@@ -66,12 +66,14 @@ class Params:
     # above the boss cylinder; also the cap of material over the hole end.
     dome_h: float = 1.6
 
-    # Wire channel above the probe's back connector block: clearance around
-    # the block footprint, and how high the channel reaches (27.5 punches
-    # through the 1.5mm bottom skin into the open cavity beside the hotend
-    # core, which stays intact above).
+    # Wire channel above the probe's back connector block. The cable is a
+    # ribbon, so instead of rising into the cavity (split in two by the hotend
+    # core) the channel goes up just past the block, then a ramp clips the
+    # bottom-back corner so the ribbon curves backward and exits flat along
+    # the base underside toward the hotend loom.
     wire_clearance: float = 0.4
-    wire_channel_top: float = 27.5
+    wire_channel_top: float = 27.0
+    wire_ramp_run: float = 4.8  # how far back (+y) the corner ramp reaches
 
 
 def _posed_probe(p: Params) -> cq.Shape:
@@ -186,8 +188,9 @@ def build(p: Params | None = None) -> cq.Workplane:
         )
 
     # Wire channel: the connector block on the probe's back protrudes past the
-    # flange edge; its wires exit upward and need a passage through the base's
-    # bottom skin into the open cavity beside the hotend core.
+    # flange edge; the ribbon cable exits its top. Rise just past the block,
+    # then ramp-cut the bottom-back corner so the ribbon curves backward and
+    # runs out flat along the base underside.
     ffb = _flange_top_face(probe).BoundingBox()
     verts, _ = probe.tessellate(0.2)
     blk = [(v.x, v.y, v.z) for v in verts if v.y > ffb.ymax + 0.05]
@@ -201,9 +204,24 @@ def build(p: Params | None = None) -> cq.Workplane:
         p.wire_channel_top - bzmin,
         cq.Vector(bxmin, ffb.ymax - 0.3, bzmin),
     )
+    # Corner ramp: triangular wedge from the channel's back wall at the top,
+    # sloping down/backward to below the base underside.
+    z_bot = 24.6
+    wire_ramp = (
+        cq.Workplane("YZ")
+        .polyline([
+            (bymax, p.wire_channel_top),
+            (bymax + p.wire_ramp_run, z_bot),
+            (bymax, z_bot),
+        ])
+        .close()
+        .extrude(bxmax - bxmin)
+        .translate(cq.Vector(bxmin, 0, 0))
+    )
 
     result = meshops.cut_stl(
-        REFERENCES[0], [pocket, *holes, wire_channel], center="xy", add=bosses
+        REFERENCES[0], [pocket, *holes, wire_channel, wire_ramp],
+        center="xy", add=bosses,
     )
     return cq.Workplane(obj=result)
 
