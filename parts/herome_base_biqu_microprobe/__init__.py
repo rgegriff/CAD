@@ -40,7 +40,7 @@ REFERENCES = [
 class Params:
     # Probe pose (George's placement: insertable after printing, pin toward bed).
     probe_x: float = 9.66
-    probe_y: float = -13.0
+    probe_y: float = -12.0
     probe_z: float = 12.62
 
     # Heat-set inserts (M3): the holes rise from the flange seating plane.
@@ -48,12 +48,23 @@ class Params:
     insert_depth: float = 5.0
 
     # XY clearance around the flange profile so it actually slides in.
-    pocket_clearance: float = 0.15
+    pocket_clearance: float = 0.3
 
     # The base has only ~2.3mm of material above the flange plane at the
     # insert positions — not enough for a 5mm insert to grip. Fuse bosses
-    # around the insert holes to give them meat.
+    # around the insert holes to give them meat. Ø8 leaves 1.84mm wall around
+    # the Ø4.33 hole (>= the 1.6 needed to keep the insert inside the shell).
     boss_dia: float = 8.0
+
+    # Entry chamfer, measured off the kit's own insert holes (Ø4.10 -> Ø4.64
+    # over 0.78mm at the mouth).
+    chamfer_w: float = 0.28  # radial
+    chamfer_h: float = 0.78
+
+    # The kit's holes end in a smooth dome ("pimple") where they meet the fan
+    # airway — no flat faces/edges, less turbulence and noise. Dome height
+    # above the boss cylinder; also the cap of material over the hole end.
+    dome_h: float = 1.6
 
 
 def _posed_probe(p: Params) -> cq.Shape:
@@ -131,21 +142,41 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     # Heat-set insert holes, butting the flange seating plane, one per slot —
     # each wrapped in a boss so the insert has full-depth material to grip.
+    # Hole gets the kit's entry chamfer; boss gets the kit's aero dome.
     slots = _slot_centers(probe, flange_top)
-    holes = [
-        cq.Solid.makeCylinder(
-            p.insert_dia / 2, p.insert_depth,
-            cq.Vector(c.x, c.y, flange_top), cq.Vector(0, 0, 1),
+    up = cq.Vector(0, 0, 1)
+    holes = []
+    for c in slots:
+        at = cq.Vector(c.x, c.y, flange_top)
+        holes.append(
+            cq.Solid.makeCylinder(p.insert_dia / 2, p.insert_depth, at, up)
         )
-        for c in slots
-    ]
-    bosses = [
-        cq.Solid.makeCylinder(
-            p.boss_dia / 2, p.insert_depth + 0.6,
-            cq.Vector(c.x, c.y, flange_top), cq.Vector(0, 0, 1),
+        holes.append(  # entry chamfer cone, opening toward the seating plane
+            cq.Solid.makeCone(
+                p.insert_dia / 2 + p.chamfer_w, p.insert_dia / 2,
+                p.chamfer_h, at, up,
+            )
         )
-        for c in slots
-    ]
+
+    # Boss = cylinder to the hole's end + spherical dome cap (radius chosen so
+    # a cap of height dome_h meets the cylinder wall tangentially-ish).
+    a = p.boss_dia / 2
+    R = (a * a + p.dome_h * p.dome_h) / (2 * p.dome_h)
+    import math
+
+    lat = math.degrees(math.asin((R - p.dome_h) / R))
+    bosses = []
+    for c in slots:
+        boss_top = flange_top + p.insert_depth
+        bosses.append(
+            cq.Solid.makeCylinder(a, p.insert_depth, cq.Vector(c.x, c.y, flange_top), up)
+        )
+        bosses.append(
+            cq.Solid.makeSphere(
+                R, cq.Vector(c.x, c.y, boss_top - (R - p.dome_h)),
+                up, angleDegrees1=lat, angleDegrees2=90,
+            )
+        )
 
     result = meshops.cut_stl(
         REFERENCES[0], [pocket, *holes], center="xy", add=bosses

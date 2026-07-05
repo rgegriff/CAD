@@ -1,11 +1,20 @@
 import numpy as np
 import trimesh
 
-from parts.herome_base_biqu_microprobe import Params, build
+from parts.herome_base_biqu_microprobe import (
+    Params,
+    _posed_probe,
+    _slot_centers,
+    build,
+)
 
 
-def test_builds_watertight_with_cuts():
+def test_builds_with_pocket_holes_and_domes():
     p = Params()
+    probe = _posed_probe(p)
+    zt = probe.BoundingBox().zmax
+    slot = _slot_centers(probe, zt)[0]
+
     obj = build(p)
     vs, ts = obj.val().tessellate(0.05)
     m = trimesh.Trimesh(
@@ -16,11 +25,10 @@ def test_builds_watertight_with_cuts():
     assert abs((hi[0] - lo[0]) - 41.6) < 0.5
     assert abs((hi[1] - lo[1]) - 51.2) < 0.5
 
-    # pocket is open, insert holes are open, bosses are solid
     inside = m.contains(np.array([
-        [9.66, -13.0, 26.5],   # pocket
-        [8.46, -12.0, 29.0],   # insert hole R
-        [-8.46, -12.0, 29.0],  # insert hole L
-        [8.46, -12.0, 32.6],   # boss above hole R
+        (p.probe_x, p.probe_y, zt - 0.7),                       # pocket open
+        (slot.x, slot.y, zt + 2.5),                             # insert hole open
+        (slot.x, slot.y, zt + p.insert_depth + 0.8),            # dome cap solid
+        (slot.x + p.insert_dia / 2 + 1.5, slot.y, zt + 3.0),    # >=1.6 wall solid
     ]))
-    assert list(inside) == [False, False, False, True]
+    assert list(inside) == [False, False, True, True]
