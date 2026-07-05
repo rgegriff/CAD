@@ -40,6 +40,29 @@ def _read_triangles(path: str | Path) -> list[tuple]:
     return tris
 
 
+def triangles_to_shape(tris) -> cq.Shape:
+    """Build a displayable cq.Shape (compound of planar faces) from triangles."""
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.gp import gp_Pnt
+    from OCP.TopoDS import TopoDS_Compound
+
+    builder = BRep_Builder()
+    comp = TopoDS_Compound()
+    builder.MakeCompound(comp)
+
+    for a, b, c in tris:
+        poly = BRepBuilderAPI_MakePolygon(gp_Pnt(*a), gp_Pnt(*b), gp_Pnt(*c), True)
+        if not poly.IsDone():
+            continue  # skip degenerate triangle
+        face = BRepBuilderAPI_MakeFace(poly.Wire(), True)
+        if not face.IsDone():
+            continue
+        builder.Add(comp, face.Face())
+
+    return cq.Shape(comp)
+
+
 def load_reference(path: str | Path, center: bool | str = False) -> cq.Shape:
     """Read an STL or STEP into a displayable cq.Shape.
 
@@ -54,31 +77,63 @@ def load_reference(path: str | Path, center: bool | str = False) -> cq.Shape:
     if str(path).lower().endswith((".step", ".stp")):
         shape = cq.importers.importStep(str(path)).val()
     else:
-        from OCP.BRep import BRep_Builder
-        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
-        from OCP.gp import gp_Pnt
-        from OCP.TopoDS import TopoDS_Compound
-
-        builder = BRep_Builder()
-        comp = TopoDS_Compound()
-        builder.MakeCompound(comp)
-
-        for a, b, c in _read_triangles(path):
-            poly = BRepBuilderAPI_MakePolygon(gp_Pnt(*a), gp_Pnt(*b), gp_Pnt(*c), True)
-            if not poly.IsDone():
-                continue  # skip degenerate triangle
-            face = BRepBuilderAPI_MakeFace(poly.Wire(), True)
-            if not face.IsDone():
-                continue
-            builder.Add(comp, face.Face())
-
-        shape = cq.Shape(comp)
+        shape = triangles_to_shape(_read_triangles(path))
     if center:
         bb = shape.BoundingBox()
         dx = -(bb.xmin + bb.xmax) / 2
         dy = -(bb.ymin + bb.ymax) / 2
         dz = 0.0 if center == "xy" else -(bb.zmin + bb.zmax) / 2
         shape = shape.translate(cq.Vector(dx, dy, dz))
+    return shape
+
+
+def load_solid(path: str | Path, center: bool | str = False) -> cq.Shape:
+    """Load a file as a *solid* usable in booleans (not just for display).
+
+    STEP imports directly. STL is sewn: triangle faces -> shell -> solid.
+    Same `center` semantics as load_reference, so frames line up.
+    """
+    if str(path).lower().endswith((".step", ".stp")):
+        return load_reference(path, center=center)
+
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+    from OCP.ShapeFix import ShapeFix_Solid
+    from OCP.TopAbs import TopAbs_ShapeEnum
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS, TopoDS_Solid
+
+    # Sewing a large mesh is slow (~25s for 12k tris) — cache the sewn solid
+    # as a .brep next to the source and reload that on subsequent runs.
+    cache = Path(str(path) + f".{center}.brep"
+                 if center else str(path) + ".brep")
+    if cache.exists() and cache.stat().st_mtime > Path(path).stat().st_mtime:
+        import cadquery as _cq
+
+        return _cq.Shape.importBrep(str(cache))
+
+    mesh = load_reference(path, center=center)  # compound of triangle faces
+    sew = BRepBuilderAPI_Sewing(1e-6)
+    for f in mesh.Faces():
+        sew.Add(f.wrapped)
+    sew.Perform()
+    sewed = sew.SewedShape()
+
+    exp = TopExp_Explorer(sewed, TopAbs_ShapeEnum.TopAbs_SHELL)
+    if not exp.More():
+        raise ValueError(f"could not sew {path} into a closed shell")
+    shell = TopoDS.Shell_s(exp.Current())
+
+    solid = TopoDS_Solid()
+    builder = BRep_Builder()
+    builder.MakeSolid(solid)
+    builder.Add(solid, shell)
+    fixer = ShapeFix_Solid(solid)
+    fixer.Perform()
+    shape = cq.Shape(fixer.Solid())
+    if shape.Volume() < 0:  # inverted orientation
+        shape = cq.Shape(shape.wrapped.Complemented())
+    shape.exportBrep(str(cache))
     return shape
 
 
