@@ -74,14 +74,15 @@ class Params:
     wire_clearance: float = 0.4
     wire_channel_top: float = 25.8
 
-    # Conduit: straight up the middle — through the core pillar and the
-    # z=38-39.5 shelf, emerging into the fan cavity (whose front opening is
-    # the wire exit). Stops below the solid top mounting block at z=52.
-    conduit_x0: float = -4.0
-    conduit_x1: float = 4.0
-    conduit_y0: float = -7.3
-    conduit_y1: float = -4.3
-    conduit_top: float = 46.0
+    # Conduit: straight up the middle and out the top — through the core
+    # pillar, the z=38-39.5 shelf, the fan post, and the solid top block
+    # (z 52-63). Sized to pass the probe's 3-pin JST connector (~10 x 5.75):
+    # bore 12.3 x 6.6, rounded.
+    conduit_x0: float = -6.15
+    conduit_x1: float = 6.15
+    conduit_y0: float = -8.8
+    conduit_y1: float = -2.2
+    conduit_top: float = 64.5
     conduit_wall: float = 1.2
 
     # Roof plate sealing the pocket from the airway above: thickness above the
