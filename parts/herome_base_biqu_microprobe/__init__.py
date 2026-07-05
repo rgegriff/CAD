@@ -66,6 +66,13 @@ class Params:
     # above the boss cylinder; also the cap of material over the hole end.
     dome_h: float = 1.6
 
+    # Wire channel above the probe's back connector block: clearance around
+    # the block footprint, and how high the channel reaches (27.5 punches
+    # through the 1.5mm bottom skin into the open cavity beside the hotend
+    # core, which stays intact above).
+    wire_clearance: float = 0.4
+    wire_channel_top: float = 27.5
+
 
 def _posed_probe(p: Params) -> cq.Shape:
     """The MicroProbe STEP in its installed pose (upright, front to -X)."""
@@ -178,8 +185,25 @@ def build(p: Params | None = None) -> cq.Workplane:
             )
         )
 
+    # Wire channel: the connector block on the probe's back protrudes past the
+    # flange edge; its wires exit upward and need a passage through the base's
+    # bottom skin into the open cavity beside the hotend core.
+    ffb = _flange_top_face(probe).BoundingBox()
+    verts, _ = probe.tessellate(0.2)
+    blk = [(v.x, v.y, v.z) for v in verts if v.y > ffb.ymax + 0.05]
+    bxmin = min(v[0] for v in blk) - p.wire_clearance
+    bxmax = max(v[0] for v in blk) + p.wire_clearance
+    bymax = max(v[1] for v in blk) + p.wire_clearance
+    bzmin = min(v[2] for v in blk) - 1.0
+    wire_channel = cq.Solid.makeBox(
+        bxmax - bxmin,
+        bymax - (ffb.ymax - 0.3),
+        p.wire_channel_top - bzmin,
+        cq.Vector(bxmin, ffb.ymax - 0.3, bzmin),
+    )
+
     result = meshops.cut_stl(
-        REFERENCES[0], [pocket, *holes], center="xy", add=bosses
+        REFERENCES[0], [pocket, *holes, wire_channel], center="xy", add=bosses
     )
     return cq.Workplane(obj=result)
 
