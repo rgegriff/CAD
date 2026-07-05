@@ -74,14 +74,14 @@ class Params:
     wire_clearance: float = 0.4
     wire_channel_top: float = 25.8
 
-    # Conduit: interior channel bounds (one side of the hotend core pillar,
-    # which spans x±2 up there), top of the run, and wall thickness where it
-    # crosses the pressurized plenum.
-    conduit_x0: float = 2.6
-    conduit_x1: float = 7.4
+    # Conduit: straight up the middle — through the core pillar and the
+    # z=38-39.5 shelf, emerging into the fan cavity (whose front opening is
+    # the wire exit). Stops below the solid top mounting block at z=52.
+    conduit_x0: float = -4.0
+    conduit_x1: float = 4.0
     conduit_y0: float = -7.3
     conduit_y1: float = -4.3
-    conduit_top: float = 41.0
+    conduit_top: float = 46.0
     conduit_wall: float = 1.2
 
     # Roof plate sealing the pocket from the airway above: thickness above the
