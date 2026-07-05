@@ -71,8 +71,11 @@ class Params:
     # core) the channel goes up just past the block, then a ramp clips the
     # bottom-back corner so the ribbon curves backward and exits flat along
     # the base underside toward the hotend loom.
+    # Channel ceiling stays BELOW the airway floor (skin spans z 24.9-26.5
+    # beside the core) so no holes open into the air path; the ribbon has
+    # ~1.7mm of headroom over the block (top at 24.06) to make the bend.
     wire_clearance: float = 0.4
-    wire_channel_top: float = 27.0
+    wire_channel_top: float = 25.8
     wire_ramp_run: float = 4.8  # how far back (+y) the corner ramp reaches
 
 
