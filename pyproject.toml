@@ -7,6 +7,7 @@ dependencies = [
     "cadquery>=2.7",
     "manifold3d>=3.5.2",
     "ocp_vscode",
+    "polyscope>=2.6.1",
     "rtree>=1.4.1",
     "trimesh>=4.12.2",
 ]

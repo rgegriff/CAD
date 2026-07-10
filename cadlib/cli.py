@@ -1,4 +1,4 @@
-"""`cad` command-line entry point: list | show | build | new."""
+"""`cad` command-line entry point: list | show | build | new | polyview."""
 
 from __future__ import annotations
 
@@ -90,6 +90,14 @@ def cmd_watch(args) -> int:
     except KeyboardInterrupt:
         print("\nstopped watching.")
     return 0
+
+
+def cmd_polyview(args) -> int:
+    from . import polyview
+
+    return polyview.watch(
+        args.name, components=args.components, heatmap=args.heatmap, tol=args.tol
+    )
 
 
 def cmd_viewer(args) -> int:
@@ -230,6 +238,21 @@ def main(argv=None) -> int:
     p_viewer.add_argument("action", choices=["start", "stop", "status"])
     p_viewer.add_argument("--port", type=int, default=3939, help="viewer port (default: 3939)")
     p_viewer.set_defaults(func=cmd_viewer)
+
+    p_pv = sub.add_parser(
+        "polyview", help="native desktop preview (polyscope) with live reload"
+    )
+    p_pv.add_argument("name")
+    p_pv.add_argument(
+        "--components", action="store_true",
+        help="also register the part's components() as toggleable structures",
+    )
+    p_pv.add_argument(
+        "--heatmap", action="store_true",
+        help="color the part by distance to its first STL reference",
+    )
+    p_pv.add_argument("--tol", type=float, default=0.1, help="tessellation tol (mm)")
+    p_pv.set_defaults(func=cmd_polyview)
 
     args = parser.parse_args(argv)
     return args.func(args)

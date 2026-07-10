@@ -1,0 +1,307 @@
+"""Native desktop preview on polyscope — prototype alternative to the
+browser-tab OCP viewer.
+
+Why: the browser viewer rides a websocket with a 1MB frame limit, loses
+frontend state on tab reloads, and inherits tab lifecycle problems.
+Polyscope is a native GL window with a built-in structure tree (per-part
+visibility toggles), real transparency, and scalar fields on meshes — which
+turns the deviation heatmap into a live overlay instead of a matplotlib PNG.
+
+Workflow: `cad polyview <part>` opens the window, renders the part over its
+translucent STL references, and watches the part's source directory; every
+save rebuilds in a worker thread and swaps the meshes in place — the window
+never closes. Flags:
+
+    --components   also register each entry of the part's components() as a
+                   toggleable structure (hidden by default; flip them on in
+                   the tree to inspect the decomposition)
+    --heatmap      color the part by |distance| to its first STL reference
+                   (adds ~10-30s per rebuild for the proximity query)
+    --tol          tessellation tolerance in mm (default 0.1)
+
+Prototype limits: reloads re-import only the part's own package (edit cadlib
+and you'll want a restart); STEP references are skipped; heatmap needs an
+STL reference.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import queue
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import cadquery as cq
+import numpy as np
+
+# Agent/automation bridge: the window dumps its state here about once a
+# second, and drains commands dropped into the inbox. This is what lets
+# Claude see what you're looking at (screenshot) and read your toggles.
+STATE_DIR = Path.home() / ".cache" / "cad"
+STATE_FILE = STATE_DIR / "polyview_state.json"
+CMD_FILE = STATE_DIR / "polyview_cmd.json"
+VIEWS_FILE = STATE_DIR / "polyview_views.json"    # named camera bookmarks
+
+GOLD = (0.88, 0.75, 0.25)
+GREY = (0.78, 0.78, 0.80)
+PALETTE = [
+    (0.88, 0.31, 0.31), (0.88, 0.50, 0.19), (0.82, 0.25, 0.63),
+    (0.94, 0.75, 0.19), (0.19, 0.69, 0.38), (0.19, 0.50, 0.88),
+    (0.13, 0.63, 0.63), (0.50, 0.38, 0.88), (0.38, 0.75, 0.19),
+]
+
+
+def _to_arrays(obj, tol: float):
+    """Tessellate a Workplane/Shape into (vertices, faces) numpy arrays."""
+    shape = obj.val() if isinstance(obj, cq.Workplane) else obj
+    verts, tris = shape.tessellate(tol)
+    return (
+        np.array([(v.x, v.y, v.z) for v in verts]),
+        np.array(tris, dtype=np.int64),
+    )
+
+
+def _build_scene(mod, components: bool, heatmap: bool, tol: float) -> list[dict]:
+    """Worker-thread half: rebuild the part and tessellate everything."""
+    mod = importlib.reload(mod)
+    scene = []
+
+    obj = mod.build()
+    V, F = _to_arrays(obj, tol)
+    part = dict(name="part", V=V, F=F, color=GREY, alpha=1.0)
+    scene.append(part)
+
+    refs = [r for r in getattr(mod, "REFERENCES", []) if r.endswith(".stl")]
+    if refs:
+        from cadlib.meshops import _stl_as_trimesh
+
+        for r in refs:
+            tm = _stl_as_trimesh(r, center="xy")
+            scene.append(dict(
+                name=f"ref:{Path(r).stem[:32]}", V=np.asarray(tm.vertices),
+                F=np.asarray(tm.faces), color=GOLD, alpha=0.35,
+            ))
+        if heatmap:
+            import trimesh
+
+            ref = _stl_as_trimesh(refs[0], center="xy")
+            part["scalar"] = np.abs(trimesh.proximity.signed_distance(ref, V))
+
+    if components and hasattr(mod, "components"):
+        for i, (name, v) in enumerate(mod.components().items()):
+            items = v if isinstance(v, list) else [v]
+            comp = cq.Compound.makeCompound(
+                [x.val() if isinstance(x, cq.Workplane) else x for x in items])
+            cv, cf = _to_arrays(comp, tol)
+            scene.append(dict(
+                name=f"comp:{name}", V=cv, F=cf,
+                color=PALETTE[i % len(PALETTE)], alpha=0.6, enabled=False,
+            ))
+    return scene
+
+
+def _apply_scene(ps, scene: list[dict], prev_names: list[str] = ()) -> list[str]:
+    """GL-thread half: swap all registered structures for the new build,
+    preserving per-structure state the user set in the GUI (visibility
+    toggles, edge width, transparency) across the swap."""
+    keep: dict = {}
+    for n in prev_names:
+        try:
+            m = ps.get_surface_mesh(n)
+            keep[n] = {
+                "enabled": m.is_enabled(),
+                "edge_width": m.get_edge_width(),
+                "transparency": m.get_transparency(),
+            }
+        except Exception:
+            pass
+    ps.remove_all_structures()
+    for s in scene:
+        k = keep.get(s["name"], {})
+        m = ps.register_surface_mesh(
+            s["name"], s["V"], s["F"], smooth_shade=True,
+            color=s["color"],
+            transparency=k.get("transparency", s["alpha"]),
+            enabled=k.get("enabled", s.get("enabled", True)),
+        )
+        if "edge_width" in k:
+            m.set_edge_width(k["edge_width"])
+        if s.get("scalar") is not None:
+            m.add_scalar_quantity(
+                "deviation_mm", s["scalar"], enabled=True,
+                cmap="reds", vminmax=(0.0, 2.0),
+            )
+    return [s["name"] for s in scene]
+
+
+def _load_views(part: str) -> dict:
+    try:
+        return json.loads(VIEWS_FILE.read_text()).get(part, {})
+    except Exception:
+        return {}
+
+
+def _save_views(part: str, views: dict) -> None:
+    try:
+        allviews = json.loads(VIEWS_FILE.read_text())
+    except Exception:
+        allviews = {}
+    allviews[part] = views
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    VIEWS_FILE.write_text(json.dumps(allviews, indent=1))
+
+
+def _write_state(ps, part: str, names: list[str]) -> None:
+    state: dict = {"part": part, "t": time.time(), "structures": {}}
+    for n in names:
+        try:
+            state["structures"][n] = ps.get_surface_mesh(n).is_enabled()
+        except Exception:
+            pass
+    try:
+        state["view"] = json.loads(ps.get_view_as_json())
+    except Exception:
+        pass
+    try:
+        if ps.have_selection():
+            sel = ps.get_selection()
+            state["selection"] = {
+                "structure": getattr(sel, "structure_name", str(sel)),
+                "index": getattr(sel, "local_index", None),
+            }
+    except Exception:
+        pass
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, indent=1))
+
+
+def _handle_commands(ps, part: str, views: dict) -> None:
+    """Drain the inbox: [{"cmd": "screenshot", "path": ...},
+    {"cmd": "toggle", "name": ..., "enabled": bool},
+    {"cmd": "set_view", "view": {...}},
+    {"cmd": "save_view", "name": ...}, {"cmd": "goto_view", "name": ...}]."""
+    if not CMD_FILE.exists():
+        return
+    try:
+        cmds = json.loads(CMD_FILE.read_text())
+    except Exception:
+        traceback.print_exc()
+        return
+    finally:
+        CMD_FILE.unlink(missing_ok=True)
+    for c in cmds if isinstance(cmds, list) else [cmds]:
+        try:
+            if c["cmd"] == "screenshot":
+                ps.screenshot(c["path"], transparent_bg=False)
+                print(f"screenshot -> {c['path']}")
+            elif c["cmd"] == "toggle":
+                ps.get_surface_mesh(c["name"]).set_enabled(bool(c["enabled"]))
+            elif c["cmd"] == "set_view":
+                ps.set_view_from_json(json.dumps(c["view"]))
+            elif c["cmd"] == "save_view":
+                views[c["name"]] = json.loads(ps.get_view_as_json())
+                _save_views(part, views)
+            elif c["cmd"] == "goto_view":
+                ps.set_view_from_json(json.dumps(views[c["name"]]))
+        except Exception:
+            traceback.print_exc()
+
+
+def _views_ui(ps, psim, part: str, views: dict, ui: dict) -> None:
+    """Bookmark panel in polyscope's command UI: save the current camera
+    under a name, jump back with one click. Persisted per part."""
+    psim.TextUnformatted("view bookmarks")
+    changed, ui["name"] = psim.InputText("##bookmark_name", ui["name"])
+    psim.SameLine()
+    if psim.Button("save view"):
+        nm = ui["name"].strip() or f"view {len(views) + 1}"
+        views[nm] = json.loads(ps.get_view_as_json())
+        _save_views(part, views)
+        ui["name"] = ""
+    dead = None
+    for nm in views:
+        if psim.Button(nm):
+            ps.set_view_from_json(json.dumps(views[nm]))
+        psim.SameLine()
+        if psim.Button(f"x##{nm}"):
+            dead = nm
+    if dead:
+        del views[dead]
+        _save_views(part, views)
+
+
+def watch(name: str, components=False, heatmap=False, tol=0.1) -> int:
+    """Open the window on parts.<name> and live-reload it on every save."""
+    import polyscope as ps
+
+    from cadlib import registry
+
+    mod = registry.load_part(name)
+    watched = Path(mod.__file__).parent
+
+    def snapshot():
+        return {f: f.stat().st_mtime for f in watched.rglob("*.py")}
+
+    results: queue.Queue = queue.Queue()
+    building = threading.Event()
+
+    def rebuild():
+        building.set()
+        t0 = time.time()
+        try:
+            scene = _build_scene(mod, components, heatmap, tol)
+            results.put(scene)
+            print(f"rebuilt {name} in {time.time() - t0:.1f}s")
+        except Exception:
+            print(f"build of {name} failed — keeping the previous scene:")
+            traceback.print_exc()
+        finally:
+            building.clear()
+
+    ps.set_program_name(f"cad polyview — {name}")
+    ps.set_up_dir("z_up")
+    ps.set_navigation_style("turntable")     # orbit: z stays up, no trackball
+    ps.set_ground_plane_mode("shadow_only")
+    ps.init()
+    ps.set_transparency_mode("pretty")
+
+    import polyscope.imgui as psim
+
+    rebuild()                                # first build synchronously
+    names = _apply_scene(ps, results.get())
+
+    views = _load_views(name)
+    state = {"mtimes": snapshot(), "next_poll": 0.0, "names": names,
+             "ui": {"name": ""}, "ui_error": False}
+
+    def on_frame():
+        try:
+            state["names"] = _apply_scene(ps, results.get_nowait(), state["names"])
+        except queue.Empty:
+            pass
+        try:
+            _views_ui(ps, psim, name, views, state["ui"])
+        except Exception:
+            if not state["ui_error"]:            # report once, keep running
+                state["ui_error"] = True
+                traceback.print_exc()
+        now = time.time()
+        if now < state["next_poll"] or building.is_set():
+            _handle_commands(ps, name, views)
+            return
+        state["next_poll"] = now + 0.5
+        _handle_commands(ps, name, views)
+        _write_state(ps, name, state["names"])
+        cur = snapshot()
+        if cur != state["mtimes"]:
+            state["mtimes"] = cur
+            print("change detected — rebuilding…")
+            threading.Thread(target=rebuild, daemon=True).start()
+
+    ps.set_user_callback(on_frame)
+    print("polyview open — save the part to refresh, close the window to exit")
+    ps.show()
+    return 0
