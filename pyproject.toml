@@ -5,14 +5,22 @@ description = "Parametric CadQuery projects + shared tooling"
 requires-python = ">=3.11"
 dependencies = [
     "cadquery>=2.7",
+    "manifold3d>=3.5.2",
     "ocp_vscode",
+    "rtree>=1.4.1",
+    "trimesh>=4.12.2",
 ]
 
 [project.scripts]
 cad = "cadlib.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff"]
+dev = [
+    "networkx>=3.6.1",
+    "pytest>=8",
+    "ruff",
+    "shapely>=2.1.2",
+]
 
 [build-system]
 requires = ["hatchling"]
