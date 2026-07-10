@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import importlib
 import json
-import queue
-import threading
+import os
+import pickle
+import subprocess
+import sys
 import time
 import traceback
 from pathlib import Path
@@ -234,32 +236,32 @@ def _views_ui(ps, psim, part: str, views: dict, ui: dict) -> None:
 
 
 def watch(name: str, components=False, heatmap=False, tol=0.1) -> int:
-    """Open the window on parts.<name> and live-reload it on every save."""
+    """Open the window on parts.<name> and live-reload it on every save.
+
+    Rebuilds run in a SUBPROCESS, not a thread: OCCT booleans and the
+    heatmap proximity query hold the GIL, and sharing it with a 60fps
+    render callback turns a 20s build into one that never finishes. A
+    child process also gives crash isolation and true fresh-code reloads
+    (cadlib edits included)."""
     import polyscope as ps
 
     from cadlib import registry
 
     mod = registry.load_part(name)
     watched = Path(mod.__file__).parent
+    scene_file = STATE_DIR / f"polyview_scene_{os.getpid()}.pkl"
 
     def snapshot():
         return {f: f.stat().st_mtime for f in watched.rglob("*.py")}
 
-    results: queue.Queue = queue.Queue()
-    building = threading.Event()
-
-    def rebuild():
-        building.set()
-        t0 = time.time()
-        try:
-            scene = _build_scene(mod, components, heatmap, tol)
-            results.put(scene)
-            print(f"rebuilt {name} in {time.time() - t0:.1f}s")
-        except Exception:
-            print(f"build of {name} failed — keeping the previous scene:")
-            traceback.print_exc()
-        finally:
-            building.clear()
+    def start_worker() -> subprocess.Popen:
+        cmd = [sys.executable, "-m", "cadlib.polyview", name,
+               "--out", str(scene_file), "--tol", str(tol)]
+        if components:
+            cmd.append("--components")
+        if heatmap:
+            cmd.append("--heatmap")
+        return subprocess.Popen(cmd)
 
     ps.set_program_name(f"cad polyview — {name}")
     ps.set_up_dir("z_up")
@@ -270,26 +272,40 @@ def watch(name: str, components=False, heatmap=False, tol=0.1) -> int:
 
     import polyscope.imgui as psim
 
-    rebuild()                                # first build synchronously
-    names = _apply_scene(ps, results.get())
+    t0 = time.time()                         # first build synchronously
+    names = _apply_scene(ps, _build_scene(mod, components, heatmap, tol))
+    print(f"built {name} in {time.time() - t0:.1f}s")
 
     views = _load_views(name)
     state = {"mtimes": snapshot(), "next_poll": 0.0, "names": names,
-             "ui": {"name": ""}, "ui_error": False}
+             "ui": {"name": ""}, "ui_error": False, "worker": None}
+
+    def poll_worker():
+        w = state["worker"]
+        if w is None:
+            return
+        rc = w.poll()
+        if rc is None:
+            return
+        state["worker"] = None
+        if rc == 0 and scene_file.exists():
+            scene = pickle.loads(scene_file.read_bytes())
+            scene_file.unlink(missing_ok=True)
+            state["names"] = _apply_scene(ps, scene, state["names"])
+            print("scene refreshed")
+        else:
+            print(f"rebuild failed (exit {rc}) — keeping the previous scene")
 
     def on_frame():
         try:
-            state["names"] = _apply_scene(ps, results.get_nowait(), state["names"])
-        except queue.Empty:
-            pass
-        try:
+            poll_worker()
             _views_ui(ps, psim, name, views, state["ui"])
         except Exception:
             if not state["ui_error"]:            # report once, keep running
                 state["ui_error"] = True
                 traceback.print_exc()
         now = time.time()
-        if now < state["next_poll"] or building.is_set():
+        if now < state["next_poll"]:
             _handle_commands(ps, name, views)
             return
         state["next_poll"] = now + 0.5
@@ -298,10 +314,38 @@ def watch(name: str, components=False, heatmap=False, tol=0.1) -> int:
         cur = snapshot()
         if cur != state["mtimes"]:
             state["mtimes"] = cur
-            print("change detected — rebuilding…")
-            threading.Thread(target=rebuild, daemon=True).start()
+            if state["worker"] is None:
+                print("change detected — rebuilding in subprocess…")
+                state["worker"] = start_worker()
 
     ps.set_user_callback(on_frame)
     print("polyview open — save the part to refresh, close the window to exit")
     ps.show()
+    scene_file.unlink(missing_ok=True)
     return 0
+
+
+def _worker_main(argv: list[str]) -> int:
+    """`python -m cadlib.polyview <part> --out F [...]` — build + tessellate
+    the scene in a fresh process and pickle it for the window to pick up."""
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--tol", type=float, default=0.1)
+    ap.add_argument("--components", action="store_true")
+    ap.add_argument("--heatmap", action="store_true")
+    a = ap.parse_args(argv)
+
+    from cadlib import registry
+
+    t0 = time.time()
+    scene = _build_scene(registry.load_part(a.name), a.components, a.heatmap, a.tol)
+    Path(a.out).write_bytes(pickle.dumps(scene))
+    print(f"rebuilt {a.name} in {time.time() - t0:.1f}s")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_worker_main(sys.argv[1:]))

@@ -301,7 +301,12 @@ def _arch_cut(p: Params) -> cq.Workplane:
     sphere = cq.Workplane(obj=cq.Solid.makeSphere(sr, cq.Vector(0, sy, sz)))
     cols = cq.Workplane("XZ").polyline(COLS_GAP).close().extrude(60, both=True)
     blade = _prism_yz(RIB, -0.42, 0.42)
-    return vault.union(bay).union(pocket).union(sphere).intersect(cols).cut(blade)
+    cut = vault.union(bay).union(pocket).union(sphere).intersect(cols).cut(blade)
+    # the ARCH profile's front boundary is measured near the centerline; the
+    # full-width extrusion juts "arms" into bell territory at high |x|. They
+    # only ever cut air the bell already removed, but trimming them keeps
+    # this component honest about what it actually removes.
+    return cut.cut(cq.Workplane(obj=_bell(p)))
 
 
 def _windows_and_slot(p: Params) -> list[cq.Workplane]:
