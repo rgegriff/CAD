@@ -88,7 +88,7 @@ class Params:
     # The chimney severs the fan-post fin that tied the shelf to the top
     # block. Trim the leftover stub and replace the connection with two
     # wishbone legs curving around the cable channel's left/right sides.
-    fan_leg_r: float = 2.0
+    fan_leg_r: float = 1.0
 
     # Roof plate sealing the pocket from the airway above: thickness above the
     # flange plane, and how far past the pocket outline it bonds into the
@@ -292,7 +292,7 @@ def build(p: Params | None = None) -> cq.Workplane:
         path = (
             cq.Workplane("XZ")
             .moveTo(s * 8.5, 52.5)
-            .threePointArc((s * 9.2, 45.8), (s * 8.8, 39.0))
+            .threePointArc((s * 9.2, 45.8), (s * 8.8, 38.5))
         )
         legs.append(
             cq.Workplane("XY", origin=(s * 8.5, 0, 52.5))
@@ -314,7 +314,8 @@ def show():
     from cadlib import preview
 
     p = Params()
-    preview.show_with_refs(build(p), [_posed_probe(p)])
+    #preview.show_with_refs(build(p), [_posed_probe(p)])
+    preview.show(build(p))
 
 
 if __name__ == "__main__":
