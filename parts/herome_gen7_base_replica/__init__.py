@@ -91,18 +91,18 @@ WING = [(15.16, 24.92), (21.10, 24.92), (25.61, 28.53), (25.61, 51.02), (15.16, 
 
 # Arch cavity profile at x=+-11, used across the whole span between columns.
 # Cut AFTER the guts are unioned in, so its front boundary must hug them:
-# up the shelf's top surface (+0.2 margin), across the (already cut) bell to
-# the vault apex, along the measured ceiling curve to the block corner, then
-# down the stepped back-of-block face and everything behind it. The channel
-# air under the shelf and the arch floor belong to the outlet loft instead.
+# up the shelf's top surface (+0.2 margin), around the core's back, then the
+# vault ceiling to the block corner and down the stepped back-of-block face.
+# The boundary deliberately stops at the ceiling — the airspace above/front
+# of it belongs to the fan bore (the "apex" arc measured at x=11 is the bore
+# rim, and extruding it full-width cut arms into the block flanks). The
+# channel air under the shelf and the arch floor belong to the outlet loft.
 ARCH = [
     (2.10, 37.00),                                       # mouth ceiling
     (0.90, 37.55), (-1.19, 37.98), (-3.07, 38.35), (-5.90, 39.46),
     (-7.90, 40.40),                                      # shelf top +0.2
-    (-8.30, 43.50), (-9.10, 47.00), (-11.50, 52.30),
-    (-15.20, 53.90),                                     # core back + top +0.3
-    (-13.42, 59.36),                                     # vault apex
-    (-11.08, 55.71), (-9.17, 52.92), (-8.10, 51.69), (-6.57, 49.77),
+    (-8.30, 43.50), (-9.10, 47.00),                      # core back +0.3
+    (-6.57, 49.77),                                      # vault ceiling
     (-5.48, 48.71), (-4.72, 47.86), (-3.15, 47.30), (-1.61, 47.73),
     (1.00, 48.93), (2.11, 49.22),                        # top-block corner
     (2.11, 56.29), (1.86, 56.62), (-1.09, 56.64), (-1.69, 57.61),
@@ -117,13 +117,27 @@ POCKET = [
 ]
 
 # Column inner-wall clearance (x, z), extruded along y: bounds every rear cut
-# so the columns keep their measured stepped inner faces.
-_COLS_HALF = [
+# so the columns keep their measured stepped inner faces. Two widths: the
+# NARROW profile holds the walls at 12.42 through the drill-hole band, and
+# the WIDE profile carries the full measured relief steps. build combines
+# them so the wide relief "fins" stop short of the drill holes (a remix
+# choice — the kit runs the recess straight through the z=28.5 bores,
+# leaving them open-ended) while the feet keep their measured footprint.
+_COLS_WIDE = [
     (13.50, 24.70), (13.50, 28.72), (12.42, 29.80), (12.42, 47.14),
     (13.50, 48.22), (13.50, 52.00), (13.00, 52.00), (13.00, 56.00),
     (12.35, 56.00), (12.35, 66.0),
 ]
-COLS_GAP = _COLS_HALF + [(-x, z) for x, z in reversed(_COLS_HALF)]
+_COLS_NARROW = [
+    (12.42, 24.70), (12.42, 47.14),
+    (13.50, 48.22), (13.50, 52.00), (13.00, 52.00), (13.00, 56.00),
+    (12.35, 56.00), (12.35, 66.0),
+]
+COLS_FIN_STOP_Y = 9.0    # fins end 0.6 clear of the z=28.5 holes (y=11.66, r 2.06)
+COLS_FEET_TOP_Z = 27.6   # below this the 13.5 wall is the measured foot line
+
+def _cols_profile(half):
+    return half + [(-x, z) for x, z in reversed(half)]
 
 # Splitter rib silhouette at x=0: fan face down the front, arch curve over the
 # heatsink at the back. This is also the exact center cross-section wall.
@@ -299,9 +313,16 @@ def _arch_cut(p: Params) -> cq.Workplane:
     pocket = _prism_yz(POCKET, -8.81, 8.81)
     sy, sz, sr = p.arch_sphere
     sphere = cq.Workplane(obj=cq.Solid.makeSphere(sr, cq.Vector(0, sy, sz)))
-    cols = cq.Workplane("XZ").polyline(COLS_GAP).close().extrude(60, both=True)
+    # clip = narrow walls everywhere, plus the wide relief only where it
+    # can't reach the drill holes: ahead of them, and down in the feet
+    narrow = cq.Workplane("XZ").polyline(_cols_profile(_COLS_NARROW)).close().extrude(60, both=True)
+    wide = cq.Workplane("XZ").polyline(_cols_profile(_COLS_WIDE)).close().extrude(60, both=True)
+    front = cq.Workplane("XY").box(40, 60, 90, centered=(True, False, False)) \
+        .translate((0, COLS_FIN_STOP_Y - 60, 0))
+    feet = cq.Workplane("XY").box(40, 60, COLS_FEET_TOP_Z, centered=(True, True, False))
+    clip = narrow.union(wide.intersect(front)).union(wide.intersect(feet))
     blade = _prism_yz(RIB, -0.42, 0.42)
-    cut = vault.union(bay).union(pocket).union(sphere).intersect(cols).cut(blade)
+    cut = vault.union(bay).union(pocket).union(sphere).intersect(clip).cut(blade)
     # the ARCH profile's front boundary is measured near the centerline; the
     # full-width extrusion juts "arms" into bell territory at high |x|. They
     # only ever cut air the bell already removed, but trimming them keeps

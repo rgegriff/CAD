@@ -11,3 +11,7 @@ __pycache__/
 # Build output (exported models)
 build/
 references/*.brep
+
+# polyscope window state (written to cwd by cad polyview)
+.polyscope.ini
+imgui.ini
