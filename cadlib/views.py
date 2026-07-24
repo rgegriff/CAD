@@ -194,9 +194,7 @@ def _annotate_holes(groups, n, u, v, bounds):
     itself around the text instead of clipping it.
     """
     n = np.asarray(n, dtype=float)
-    parts, labels, texts = [], [], []
-    lx = bounds[1][0] + 8
-    ly = -bounds[1][1]
+    parts, callouts = [], []
     for g in groups:
         aligned = [h for h in g.holes
                    if abs(abs(h.axis @ n) - 1) < 0.02 and _facing(h, n)]
@@ -214,20 +212,36 @@ def _annotate_holes(groups, n, u, v, bounds):
                 f'<path d="M{x - 1:.2f},{-y:.2f} H{x + 1:.2f} M{x:.2f},{-y - 1:.2f} '
                 f'V{-y + 1:.2f}" stroke="{col}" stroke-width="0.15"/>'
             )
-        x, y = max(pts, key=lambda p: p[0])
         tag = f"{len(aligned)}x " if len(aligned) > 1 else ""
         note = f" [{g.note}]" if g.note and len(aligned) > 1 else ""
-        text = f"{tag}Ø{2 * g.r:.2f} {status}{note}"
-        texts.append(text)
+        anchor = max(pts, key=lambda p: p[0])       # rightmost hole leads
+        callouts.append((anchor, col, f"{tag}Ø{2 * g.r:.2f} {status}{note}"))
+    if not callouts:
+        return parts, 0, 0
+
+    # leader routing: label rows sorted to match the anchors' vertical
+    # order (so leaders can't swap past each other), each leader riding its
+    # own vertical channel in a corridor right of the part — elbows, not a
+    # cat's cradle of diagonals
+    callouts.sort(key=lambda c: -c[0][1])
+    x_right = bounds[1][0]
+    y_top = bounds[1][1]
+    corridor = 3.0 + 1.1 * len(callouts)
+    lx = x_right + corridor
+    labels = []
+    for i, ((hx, hy), col, text) in enumerate(callouts):
+        row_y = y_top - i * _ROW_H
+        ch_x = x_right + 2.0 + 1.1 * i
+        d = (f"M{hx:.2f},{-hy:.2f} L{ch_x:.2f},{-hy:.2f} "
+             f"L{ch_x:.2f},{-row_y:.2f} L{lx + 0.5:.2f},{-row_y:.2f}")
         labels.append(
-            f'<line x1="{x:.2f}" y1="{-y:.2f}" x2="{lx:.2f}" y2="{ly:.2f}" '
-            f'stroke="{col}" stroke-width="0.15" stroke-dasharray="1,0.7"/>'
-            f'<text x="{lx + 1:.2f}" y="{ly + 1:.2f}" font-size="3.2" '
+            f'<path d="{d}" fill="none" stroke="{col}" stroke-width="0.15" '
+            f'stroke-dasharray="1,0.7"/>'
+            f'<text x="{lx + 1:.2f}" y="{-row_y + 1:.2f}" font-size="3.2" '
             f'fill="{col}">{text}</text>'
         )
-        ly += _ROW_H
-    col_w = (8 + 2 + _CHAR_W * max(map(len, texts))) if texts else 0
-    return parts + labels, col_w, len(texts)
+    col_w = corridor + 2 + _CHAR_W * max(len(c[2]) for c in callouts)
+    return parts + labels, col_w, len(callouts)
 
 
 def _inplane_holes(groups, n, u, v, cap=12):
