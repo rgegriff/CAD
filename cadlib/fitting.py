@@ -86,15 +86,35 @@ def _arc_extent(p, i, tol, r_max):
     return best
 
 
+def _gap_split(p, i, ja, cx, cy, r, tol):
+    """Shrink an arc run so it never spans an unsupported gap.
+
+    Section points come from triangle-edge crossings, so a flat face
+    contributes only its corners: a circle fitted through every sampled
+    point can still bulge far from the true shape between two sparse
+    samples (a round tip truncated by a flat edge fits as one wild arc).
+    If the arc's sagitta between consecutive samples exceeds what the
+    evidence supports, end the arc at the gap — the gap becomes a line."""
+    for k in range(i, ja):
+        chord = np.linalg.norm(p[k + 1] - p[k])
+        if chord >= 2 * r:
+            return k
+        sag = r - np.sqrt(max(r * r - (chord / 2) ** 2, 0.0))
+        if sag > max(2.5 * tol, 0.15):
+            return k
+    return ja
+
+
 def fit_polyline(p, tol=0.05, r_max=80.0):
     """Segment a dense polyline into lines and arcs.
 
     Returns a list of segments:
         ("line", start_xy, end_xy)
         ("arc", start_xy, mid_xy, end_xy, center_xy, radius, sweep_deg)
-    mid_xy is an on-arc interior point, so an arc maps 1:1 onto CadQuery's
-    ``threePointArc``. Closed loops are treated as open at p[0]; an arc that
-    crosses the seam comes back as two arcs.
+    mid_xy is recomputed at the ANGULAR midpoint of the fitted arc — never
+    a raw sample — so it is always well separated from the endpoints and
+    maps safely onto CadQuery's ``threePointArc``. Closed loops are treated
+    as open at p[0]; an arc that crosses the seam comes back as two arcs.
     """
     p = np.asarray(p, dtype=float)
     segments = []
@@ -106,21 +126,24 @@ def fit_polyline(p, tol=0.05, r_max=80.0):
         use_arc = False
         if arc is not None:
             ja, cx, cy, r = arc
-            # a real arc must beat the line AND be genuinely curved — without
-            # the sagitta check any straight run "fits" a huge-radius circle
+            ja = _gap_split(p, i, ja, cx, cy, r, tol)
+            if ja > i + 3:
+                cx, cy, r, _err = fit_circle(p[i : ja + 1])
             if ja > jl + 1 and _sagitta(p[i : ja + 1]) > 2 * tol:
                 use_arc = True
         if use_arc:
             a0 = np.arctan2(p[i][1] - cy, p[i][0] - cx)
             a1 = np.arctan2(p[ja][1] - cy, p[ja][0] - cx)
-            mid = p[(i + ja) // 2]
-            am = np.arctan2(mid[1] - cy, mid[0] - cx)
-            # sweep from a0 to a1 passing through am
+            am = np.arctan2(p[(i + ja) // 2][1] - cy, p[(i + ja) // 2][0] - cx)
+            # sweep from a0 to a1 passing through the interior sample
             sweep = (a1 - a0) % (2 * np.pi)
             if not ((am - a0) % (2 * np.pi)) <= sweep:
                 sweep -= 2 * np.pi
+            # mid at the angular middle: numerically safe for threePointArc
+            amid = a0 + sweep / 2
+            mid = (float(cx + r * np.cos(amid)), float(cy + r * np.sin(amid)))
             segments.append(
-                ("arc", tuple(p[i]), tuple(mid), tuple(p[ja]),
+                ("arc", tuple(p[i]), mid, tuple(p[ja]),
                  (float(cx), float(cy)), float(r), float(np.degrees(sweep)))
             )
             i = ja

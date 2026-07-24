@@ -233,6 +233,17 @@ def test_builds_valid():
 '''
 
 
+def cmd_profile(args) -> int:
+    from . import profile
+
+    print(profile.run(
+        args.target, args.axis, args.station, cq_out=args.cq,
+        tol=args.tol, min_area=args.min_area,
+        center={"none": False, "xy": "xy", "xyz": True}[args.center],
+    ))
+    return 0
+
+
 def cmd_verify(args) -> int:
     from . import verify
 
@@ -415,6 +426,21 @@ def main(argv=None) -> int:
     p_sc.add_argument("ref", help="reference mesh path")
     p_sc.add_argument("--dir", default="parts", help="parent dir (default parts)")
     p_sc.set_defaults(func=cmd_scaffold)
+
+    p_prof = sub.add_parser(
+        "profile", help="section recipe: lines+arcs of any mesh at a station, "
+                        "--cq for paste-ready construction tables"
+    )
+    p_prof.add_argument("target", help="mesh path or part name")
+    p_prof.add_argument("axis", help="x | y | z | nx,ny,nz")
+    p_prof.add_argument("station", type=float, help="position along the axis (mm)")
+    p_prof.add_argument("--cq", action="store_true",
+                        help="emit (\"L\"/\"A\") tables for the _path() builder")
+    p_prof.add_argument("--tol", type=float, default=0.08, help="fit tolerance (mm)")
+    p_prof.add_argument("--min-area", type=float, default=5.0,
+                        help="skip loops smaller than this (mm2)")
+    p_prof.add_argument("--center", default="xy", choices=["none", "xy", "xyz"])
+    p_prof.set_defaults(func=cmd_profile)
 
     p_ver = sub.add_parser(
         "verify", help="run a part's interfaces.py checks against its build"

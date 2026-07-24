@@ -27,8 +27,10 @@ in `references/`.
     cad holes <ref.stl>              # every hole: r, depth, steps, BLIND/THROUGH
     cad holes <ref.stl> --patterns   # grouped: mirror pairs, rects, lines
     cad views <ref.stl>              # annotated SVG sheets + auto cutaways
-    python tools/profiles.py x 18.7  # section recipes: lines + arcs w/ radii
-    python tools/sections.py z 35.32 -v   # loop survey at a station
+    cad profile <ref.stl> z 5.5      # section recipe: lines + arcs w/ radii
+    cad profile <ref.stl> z 5.5 --cq # paste-ready ("L"/"A") tables for _path(),
+                                     # every wire OCCT-preflighted
+    python tools/sections.py z 35.32 -v   # loop survey at a station (Gen7)
 
 `cad holes` output is paste-ready Python — hole tables are generated, not
 transcribed. Profiles emit arcs with real radii, so blends become
@@ -112,9 +114,12 @@ between a remix choice and a misread is documentation.
 ## Known gaps (candidates for pass 4)
 
 - Curved-centerline station marching (current: single straight axis).
-- Census chaining can fragment a hole stack at big radius steps
-  (counterbore cones read as separate holes in one mesh, merged in the
-  other) — compare-mode noise to tune out.
+- Census r_max hides big bores (the O16 motor bore never reached the
+  scaffold) — wants a large-bore sweep reported separately from inserts.
+- Slots/obrounds are invisible to the circle census.
+- No deck detector (planar top/bottom face areas by z -> base/pad
+  heights) and no profile-drift probe (45deg flanks, underside lips) —
+  the two hardest manual steps of the mk3s rehearsal.
 - Blend recovery is 2D (per-section arcs); no 3D fillet-surface fitting.
 - `ClearReq` poses are hand-declared — no automatic assembly-pose
   solving from mating features.
