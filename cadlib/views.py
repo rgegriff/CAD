@@ -258,8 +258,30 @@ def _inplane_holes(groups, n, u, v, cap=12):
     return parts
 
 
-def _sheet(name, title, body, bounds, extra_right=6.0, extra_bottom=0.0):
+def _aux_face_bounds(rm, plane_tol=0.5):
+    """(u, v) extent of THE face an aux view was made for: the coplanar
+    camera-facing cluster at the modal plane offset. An aux sheet still
+    draws the whole part, but its dimensions should measure the face."""
+    from collections import defaultdict
+
+    flat = rm.face_normals[:, 2] > 0.999
+    if not flat.any():
+        return None
+    z = rm.triangles_center[flat][:, 2]
+    a = rm.area_faces[flat]
+    acc: dict = defaultdict(float)
+    for k, ai in zip(np.round(z / plane_tol).astype(int), a):
+        acc[k] += ai
+    z0 = max(acc.items(), key=lambda kv: kv[1])[0] * plane_tol
+    idx = np.where(flat)[0][np.abs(z - z0) <= plane_tol]
+    pts = rm.vertices[np.unique(rm.faces[idx])][:, :2]
+    return pts.min(0), pts.max(0)
+
+
+def _sheet(name, title, body, bounds, extra_right=6.0, extra_bottom=0.0,
+           dim_bounds=None):
     (x0, y0), (x1, y1) = bounds
+    (dx0, dy0), (dx1, dy1) = dim_bounds or bounds
     pad = 18
     # the header must fit too: ~2.4mm/char at font-size 4.2
     header_w = 2.4 * len(f"{name} — {title}") + 4
@@ -267,8 +289,8 @@ def _sheet(name, title, body, bounds, extra_right=6.0, extra_bottom=0.0):
           max((x1 - x0) + 2 * pad + extra_right, header_w + pad),
           (y1 - y0) + 2 * pad + extra_bottom)
     dims = (
-        _dim_line(x0, -(y0 - pad / 2), x1, -(y0 - pad / 2), f"{x1 - x0:.2f}")
-        + _dim_line(x0 - pad / 2, -y0, x0 - pad / 2, -y1, f"{y1 - y0:.2f}")
+        _dim_line(dx0, -(y0 - pad / 2), dx1, -(y0 - pad / 2), f"{dx1 - dx0:.2f}")
+        + _dim_line(x0 - pad / 2, -dy0, x0 - pad / 2, -dy1, f"{dy1 - dy0:.2f}")
         + f'<g stroke="{_INK}" stroke-width="0.6">'
           f'<line x1="{x0}" y1="{-(y0 - pad + 4)}" x2="{x0 + 10}" y2="{-(y0 - pad + 4)}"/></g>'
           f'<text x="{x0 + 12}" y="{-(y0 - pad + 3)}" font-size="3" fill="{_INK}">10 mm</text>'
@@ -355,11 +377,14 @@ def make_views(mesh, groups, name: str, out_dir: str | Path,
         body += notes
         extra_b = max(0.0, rows * _ROW_H - (b[1][1] - b[0][1]))
         title = f"{vname} view"
+        dim_b = None
         if vname.startswith("aux"):
             title += f" ⊥ ({n[0]:.2f},{n[1]:.2f},{n[2]:.2f})"
+            dim_b = _aux_face_bounds(rm)   # dimension the face, not the shadow
         p = out_dir / f"{vname}.svg"
         p.write_text(_sheet(name, title, body, b,
-                            extra_right=col_w + 4, extra_bottom=extra_b))
+                            extra_right=col_w + 4, extra_bottom=extra_b,
+                            dim_bounds=dim_b))
         written.append(p)
 
     # cut-aways: for each axis pick the station whose section ENCLOSES the
