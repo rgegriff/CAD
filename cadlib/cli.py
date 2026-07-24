@@ -133,7 +133,8 @@ def cmd_holes(args) -> int:
     if args.patterns:
         from . import patterns
 
-        print(patterns.describe(patterns.detect(found)))
+        print(patterns.describe_with_clearances(
+            patterns.detect(found), mesh, standoff=args.standoff))
         return 0
     plain = [h for h in found if h.kind == "hole"]
     bores = [h for h in found if h.kind == "bore"]
@@ -440,7 +441,10 @@ def main(argv=None) -> int:
                          help="compare against another mesh/part: report "
                               "status/depth mismatches and unmatched holes")
     p_holes.add_argument("--patterns", action="store_true",
-                         help="group the census into mirror/rect/line patterns")
+                         help="group the census into mirror/rect/line patterns, "
+                              "with standards claims + posed clearance envelopes")
+    p_holes.add_argument("--standoff", type=float, default=0.0,
+                         help="envelope standoff height for clearance checks (mm)")
     p_holes.set_defaults(func=cmd_holes)
 
     p_views = sub.add_parser(

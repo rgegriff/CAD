@@ -123,7 +123,10 @@ def _uv(h):
     if h.axis_name in _UV:
         _, ui, _, vi = _UV[h.axis_name]
         return float(h.perp[ui]), float(h.perp[vi])
-    return float(h.perp[0]), float(h.perp[2])
+    from .views import _plane_basis
+
+    _, u, v = _plane_basis(h.axis)
+    return float(h.perp @ u), float(h.perp @ v)
 
 
 def match_patterns(holes, tol=0.7, top_n=3) -> list[Claim]:
@@ -215,3 +218,156 @@ def classify_bore(r: float) -> list[Claim]:
     """Claims for large bores (motor pilots, bearing pockets)."""
     return [c for c in classify_hole(r, top_n=2)
             if any(k in c.label for k in ("pilot", "pocket", "rod", "shaft"))]
+
+
+# ---------------------------------------------------------------------------
+# clearance envelopes — what the matched hardware OCCUPIES
+# ---------------------------------------------------------------------------
+# Procedural keep-out solids in the pattern's local frame: origin at the
+# pattern center ON the mount plane, +z = away from the part (board/body
+# side). A pattern claim + these = an automatic posed clearance check; the
+# match IS the pose. Numbers are keep-outs, not exact part models — err fat.
+
+def _box(x0, y0, z0, x1, y1, z1):
+    import trimesh
+
+    b = trimesh.creation.box((x1 - x0, y1 - y0, z1 - z0))
+    b.apply_translation(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
+    return b
+
+
+def _pi_b(standoff=0.0):
+    """Pi 1B+/2/3/4/5 keep-out. Holes 3.5 from three board edges; the far
+    board end (+x, USB/ETH tower) runs 23.5 past the pattern."""
+    import trimesh
+
+    s = standoff
+    return trimesh.util.concatenate([
+        _box(-32.5, -28, s - 1.0, 52.5, 28, s),        # under-board solder pads
+        _box(-32.5, -28, s, 52.5, 28, s + 1.6),        # board
+        _box(-32.5, -28, s + 1.6, 35, 28, s + 6.6),    # general components
+        _box(-27, 22, s + 1.6, 24, 28, s + 10.3),      # GPIO 40-pin block
+        _box(35, -26, s + 1.6, 54.5, 26, s + 17.6),    # USB/ETH tower (+2 overhang)
+    ])
+
+
+def _pi_zero(standoff=0.0):
+    import trimesh
+
+    s = standoff
+    return trimesh.util.concatenate([
+        _box(-32.5, -15, s - 1.0, 32.5, 15, s + 1.6),  # pads + board
+        _box(-32.5, -15, s + 1.6, 32.5, 15, s + 4.6),  # low components
+        _box(-25.5, 9, s + 1.6, 25.5, 15, s + 10.3),   # GPIO strip
+    ])
+
+
+def _nema(size, length):
+    def build(standoff=0.0):
+        h = size / 2
+        return _box(-h, -h, standoff, h, h, standoff + length)
+    return build
+
+
+def _fan(frame, thick):
+    def build(standoff=0.0):
+        h = frame / 2
+        return _box(-h, -h, standoff, h, h, standoff + thick)
+    return build
+
+
+# label -> (builder, note). Everything occupies +z = AWAY from the part
+# face it mounts on; the check tries both faces. Pilot bosses/hubs are
+# deliberately omitted — they engage bores by design and would false-alarm.
+ENVELOPES = {
+    "Raspberry Pi B-size": (_pi_b, "pads 1mm under board; USB/ETH tower +x"),
+    "Raspberry Pi Zero": (_pi_zero, "pads 1mm under board"),
+    "NEMA14 motor": (_nema(35.3, 36.0), "body 35.3sq x 36 off the face"),
+    "NEMA17 motor": (_nema(42.3, 48.0), "body 42.3sq x 48 off the face"),
+    "NEMA23 motor": (_nema(56.4, 56.0), "body 56.4sq x 56 off the face"),
+    "40mm fan": (_fan(40, 10.5), "4010 frame off the face"),
+    "30mm fan": (_fan(30, 10.5), "3010 frame off the face"),
+    "60mm fan": (_fan(60, 15.5), "6015 frame off the face"),
+}
+
+_ORIENTS = [("0deg", 0.0), ("180deg", np.pi)]
+
+
+def clearance_check(mesh, claim: Claim, standoff=0.0):
+    """Pose the claimed hardware's keep-out envelope on the part and
+    measure the overlap, for every viable side and orientation.
+
+    Returns [(side, orient, overlap_mm3)] sorted best-first, or None if
+    the claim has no envelope or no open mounting side. The pattern match
+    is the pose: plane from the holes' open ends, center from the claim,
+    orientation ambiguity enumerated instead of guessed."""
+    import trimesh
+
+    from .holes import _UV
+
+    if claim.label not in ENVELOPES or not claim.holes:
+        return None
+    builder, _note = ENVELOPES[claim.label]
+    hs = claim.holes
+    a = hs[0].axis
+    if hs[0].axis_name in _UV:
+        _, ui, _, vi = _UV[hs[0].axis_name]
+        u = np.zeros(3)
+        u[ui] = 1.0
+        v = np.zeros(3)
+        v[vi] = 1.0
+    else:
+        from .views import _plane_basis
+
+        _, u, v = _plane_basis(a)
+    # pattern center in world
+    import re
+
+    m = re.search(r"center \(([-\d.]+), ([-\d.]+)\)", claim.detail)
+    if m:
+        cu, cv = float(m.group(1)), float(m.group(2))
+    else:
+        uv = np.array([_uv(h) for h in hs])
+        cu, cv = uv.mean(axis=0)
+    results = []
+    for side in (1, -1):
+        key = "hi" if side > 0 else "lo"
+        if not any(h.ends.get(key, {}).get("air") for h in hs):
+            continue
+        t_plane = max(h.t1 for h in hs) if side > 0 else min(h.t0 for h in hs)
+        for oname, ang in _ORIENTS:
+            env = builder(standoff)
+            R = np.eye(4)
+            R[:3, :3] = trimesh.transformations.rotation_matrix(ang, [0, 0, 1])[:3, :3]
+            env.apply_transform(R)
+            # world frame: local x->u, y->side*v (keeps det +1), z->side*a
+            W = np.eye(4)
+            W[:3, 0], W[:3, 1], W[:3, 2] = u, side * v, side * a
+            W[:3, 3] = cu * u + cv * v + a * t_plane
+            env.apply_transform(W)
+            hit = trimesh.boolean.intersection([mesh, env], engine="manifold",
+                                               check_volume=False)
+            vol = float(abs(hit.volume)) if len(hit.faces) else 0.0
+            results.append((("+" if side > 0 else "-") + hs[0].axis_name.lower(),
+                            oname, vol))
+    results.sort(key=lambda r: r[2])
+    return results or None
+
+
+def describe_clearances(mesh, claims, standoff=0.0) -> str:
+    lines = []
+    for c in claims:
+        if c.confidence < 0.5:
+            continue
+        res = clearance_check(mesh, c, standoff)
+        if res is None:
+            continue
+        note = ENVELOPES[c.label][1]
+        best = res[0]
+        fit = "FITS" if best[2] < 1.0 else f"blocked ({best[2]:.0f} mm3 overlap)"
+        lines.append(f"  {c.label} envelope ({note}), standoff {standoff}:")
+        for side, oname, vol in res:
+            tag = "fits" if vol < 1.0 else f"{vol:.0f} mm3 overlap"
+            lines.append(f"    side {side}, {oname}: {tag}")
+        lines.append(f"    -> best: side {best[0]} {best[1]}, {fit}")
+    return "\n".join(lines)

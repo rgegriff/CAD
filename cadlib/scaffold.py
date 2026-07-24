@@ -185,7 +185,10 @@ def _hole_uvw(h):
     if h.axis_name in _UV:
         _, ui, _, vi = _UV[h.axis_name]
         return h.perp[ui], h.perp[vi]
-    return h.perp[0], h.perp[2]      # tilted axis: dominant world coords
+    from .views import _plane_basis
+
+    _, u, v = _plane_basis(h.axis)
+    return float(h.perp @ u), float(h.perp @ v)   # tilted axis: face-plane basis
 
 
 def emit(name: str, ref: str, root: str | Path = "parts",

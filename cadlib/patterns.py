@@ -31,8 +31,12 @@ def _uv(h: Hole):
     if h.axis_name in _UV:
         _, ui, _, vi = _UV[h.axis_name]
         return np.array([h.perp[ui], h.perp[vi]])
-    # custom axis: use the two dominant world coords of the perp foot
-    return np.array([h.perp[0], h.perp[2]])
+    # custom axis: project onto the face plane's own basis — raw world
+    # coords foreshorten spacings by cos(tilt) and break pattern matching
+    from .views import _plane_basis
+
+    _, u, v = _plane_basis(h.axis)
+    return np.array([float(h.perp @ u), float(h.perp @ v)])
 
 
 def _find_rects(holes, tol=0.3):
@@ -136,3 +140,15 @@ def describe(groups: list[Group], claims: bool = True) -> str:
             lines.append("\nstandard patterns:")
             lines += [f"  {c}" for c in pcs]
     return "\n".join(lines)
+
+
+def describe_with_clearances(groups, mesh, standoff=0.0) -> str:
+    """describe() plus posed keep-out envelope checks for matched hardware."""
+    from . import standards
+
+    text = describe(groups)
+    pcs = standards.match_patterns([h for g in groups for h in g.holes])
+    cl = standards.describe_clearances(mesh, pcs, standoff)
+    if cl:
+        text += "\n\nclearance envelopes:\n" + cl
+    return text
