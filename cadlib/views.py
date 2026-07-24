@@ -128,20 +128,25 @@ def _feature_edges(rm, min_angle=32.0):
 
 
 def _edges_svg(segs, depth):
-    """Three depth bands: near edges dark, buried edges faint."""
+    """Depth-cued edge bands: near dark, buried faint. On thin parts the
+    whole depth range is a few mm and burying nothing — raise the floor so
+    detail doesn't vanish just because the part is flat."""
     if not len(segs):
         return []
+    rng = float(depth.max() - depth.min())
+    floor = 0.55 if rng < 12 else 0.18
+    ops = np.linspace(0.95, floor, 3)
     out = []
     qs = np.quantile(depth, [1 / 3, 2 / 3])
     bands = np.digitize(depth, qs)                  # 0 far .. 2 near
-    for band, op in ((2, 0.95), (1, 0.45), (0, 0.18)):
+    for band, op in ((2, ops[0]), (1, ops[1]), (0, ops[2])):
         sel = segs[bands == band]
         if not len(sel):
             continue
         d = "".join(f"M{a[0]:.2f},{-a[1]:.2f} L{b[0]:.2f},{-b[1]:.2f} "
                     for a, b in sel)
         out.append(f'<path d="{d}" fill="none" stroke="{_EDGE}" '
-                   f'stroke-width="0.12" opacity="{op}"/>')
+                   f'stroke-width="0.12" opacity="{op:.2f}"/>')
     return out
 
 
@@ -225,31 +230,31 @@ def _annotate_holes(groups, n, u, v, bounds):
     return parts + labels, col_w, len(texts)
 
 
-def _inplane_holes(groups, n, u, v):
+def _inplane_holes(groups, n, u, v, cap=12):
     """Dashed bore outlines for holes lying IN the view plane — this is
     how the side view shows that the tilted-face inserts and the y-drilled
-    holes run in different directions."""
+    holes run in different directions. Capped: on hole-dense parts an
+    exhaustive set is a hairball; the biggest bores carry the message."""
     n = np.asarray(n, dtype=float)
+    cands = [h for g in groups for h in g.holes if abs(h.axis @ n) <= 0.05]
+    cands.sort(key=lambda h: -(h.bore_r * h.depth))
     parts = []
-    for g in groups:
-        for h in g.holes:
-            if abs(h.axis @ n) > 0.05:
-                continue
-            e0, e1 = h.point(h.t0), h.point(h.t1)
-            p0 = np.array([e0 @ u, e0 @ v])
-            p1 = np.array([e1 @ u, e1 @ v])
-            d = p1 - p0
-            length = np.linalg.norm(d)
-            if length < 0.3:
-                continue
-            w = np.array([-d[1], d[0]]) / length * h.bore_r
-            col = _THROUGH if h.status == "THROUGH" else _BLIND
-            corners = [p0 + w, p1 + w, p1 - w, p0 - w]
-            path = "M" + " L".join(f"{c[0]:.2f},{-c[1]:.2f}" for c in corners) + " Z"
-            parts.append(
-                f'<path d="{path}" fill="none" stroke="{col}" '
-                f'stroke-width="0.22" stroke-dasharray="1.2,0.8" opacity="0.85"/>'
-            )
+    for h in cands[:cap]:
+        e0, e1 = h.point(h.t0), h.point(h.t1)
+        p0 = np.array([e0 @ u, e0 @ v])
+        p1 = np.array([e1 @ u, e1 @ v])
+        d = p1 - p0
+        length = np.linalg.norm(d)
+        if length < 0.3:
+            continue
+        w = np.array([-d[1], d[0]]) / length * h.bore_r
+        col = _THROUGH if h.status == "THROUGH" else _BLIND
+        corners = [p0 + w, p1 + w, p1 - w, p0 - w]
+        path = "M" + " L".join(f"{c[0]:.2f},{-c[1]:.2f}" for c in corners) + " Z"
+        parts.append(
+            f'<path d="{path}" fill="none" stroke="{col}" '
+            f'stroke-width="0.22" stroke-dasharray="1.2,0.8" opacity="0.85"/>'
+        )
     return parts
 
 
