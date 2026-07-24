@@ -2,19 +2,11 @@
 import sys
 import trimesh, numpy as np
 
+from cadlib.fitting import fit_circle
+
 m = trimesh.load_mesh('references/herome_gen7_universal_base_v2.stl')
 lo, hi = m.bounds
 m.apply_translation((-(lo[0]+hi[0])/2, -(lo[1]+hi[1])/2, 0))
-
-def fit_circle(pts):
-    x, y = pts[:, 0], pts[:, 1]
-    A = np.c_[2 * x, 2 * y, np.ones(len(x))]
-    b = x ** 2 + y ** 2
-    c, *_ = np.linalg.lstsq(A, b, rcond=None)
-    cx, cy, k = c
-    r = np.sqrt(k + cx ** 2 + cy ** 2)
-    err = np.abs(np.hypot(x - cx, y - cy) - r).max()
-    return cx, cy, r, err
 
 AX = {'x': (np.array([1.,0,0]), np.array([0,1.,0]), np.array([0,0,1.])),
       'y': (np.array([0,1.,0]), np.array([1.,0,0]), np.array([0,0,1.])),

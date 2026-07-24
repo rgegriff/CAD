@@ -1,4 +1,4 @@
-"""`cad` command-line entry point: list | show | build | new | polyview."""
+"""`cad` command-line entry point: list | show | build | new | polyview | diff | holes."""
 
 from __future__ import annotations
 
@@ -96,8 +96,36 @@ def cmd_polyview(args) -> int:
     from . import polyview
 
     return polyview.watch(
-        args.name, components=args.components, heatmap=args.heatmap, tol=args.tol
+        args.name, components=args.components, heatmap=args.heatmap,
+        diff=args.diff, tol=args.tol,
     )
+
+
+def cmd_diff(args) -> int:
+    from . import diff
+
+    text, _raw = diff.run(args.name, tess=args.tess, min_depth=args.tol)
+    print(text)
+    return 0
+
+
+def cmd_holes(args) -> int:
+    import numpy as np
+
+    from . import holes
+
+    axes = dict(holes.AXES_DEFAULT) if not args.only else {}
+    for i, spec in enumerate(args.axis or []):
+        v = np.array([float(t) for t in spec.split(",")])
+        axes[f"A{i}({spec})"] = v / np.linalg.norm(v)
+    center = {"none": False, "xy": "xy", "xyz": True}[args.center]
+    mesh = holes.load_target(args.target, center=center)
+    found = holes.census(
+        mesh, axes, pitch=args.pitch, r_max=args.max_r
+    )
+    print(holes.report(found, as_python=not args.no_python))
+    print(f"{len(found)} holes found")
+    return 0
 
 
 def cmd_viewer(args) -> int:
@@ -251,8 +279,40 @@ def main(argv=None) -> int:
         "--heatmap", action="store_true",
         help="color the part by distance to its first STL reference",
     )
+    p_pv.add_argument(
+        "--diff", action="store_true",
+        help="overlay signed deviation blobs vs the reference (red=added, blue=missing)",
+    )
     p_pv.add_argument("--tol", type=float, default=0.1, help="tessellation tol (mm)")
     p_pv.set_defaults(func=cmd_polyview)
+
+    p_diff = sub.add_parser(
+        "diff", help="signed deviation vs the part's reference STL, clustered + attributed"
+    )
+    p_diff.add_argument("name")
+    p_diff.add_argument("--tol", type=float, default=0.15,
+                        help="min blob depth in mm (default 0.15)")
+    p_diff.add_argument("--tess", type=float, default=0.05,
+                        help="tessellation tol (mm)")
+    p_diff.set_defaults(func=cmd_diff)
+
+    p_holes = sub.add_parser(
+        "holes", help="cylindrical-hole census of an STL/STEP file or a part"
+    )
+    p_holes.add_argument("target", help="mesh path or part name")
+    p_holes.add_argument("--axis", action="append",
+                         help="extra sweep axis as 'x,y,z' (repeatable)")
+    p_holes.add_argument("--only", action="store_true",
+                         help="sweep only the --axis directions, skip X/Y/Z")
+    p_holes.add_argument("--center", default="xy", choices=["none", "xy", "xyz"],
+                         help="mesh centering frame (default xy)")
+    p_holes.add_argument("--pitch", type=float, default=0.1,
+                         help="section spacing in mm (default 0.1)")
+    p_holes.add_argument("--max-r", type=float, default=6.5,
+                         help="ignore circles larger than this radius")
+    p_holes.add_argument("--no-python", action="store_true",
+                         help="skip the paste-ready python block")
+    p_holes.set_defaults(func=cmd_holes)
 
     args = parser.parse_args(argv)
     return args.func(args)

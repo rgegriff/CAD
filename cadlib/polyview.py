@@ -17,6 +17,8 @@ never closes. Flags:
                    the tree to inspect the decomposition)
     --heatmap      color the part by |distance| to its first STL reference
                    (adds ~10-30s per rebuild for the proximity query)
+    --diff         overlay signed-deviation sites vs the first STL reference
+                   (red = added material, blue = missing; cadlib.diff)
     --tol          tessellation tolerance in mm (default 0.1)
 
 Prototype limits: reloads re-import only the part's own package (edit cadlib
@@ -66,7 +68,12 @@ def _to_arrays(obj, tol: float):
     )
 
 
-def _build_scene(mod, components: bool, heatmap: bool, tol: float) -> list[dict]:
+RED = (0.90, 0.20, 0.16)
+BLUE = (0.16, 0.42, 0.90)
+
+
+def _build_scene(mod, components: bool, heatmap: bool, tol: float,
+                 diff: bool = False) -> list[dict]:
     """Worker-thread half: rebuild the part and tessellate everything."""
     mod = importlib.reload(mod)
     scene = []
@@ -101,6 +108,28 @@ def _build_scene(mod, components: bool, heatmap: bool, tol: float) -> list[dict]
             scene.append(dict(
                 name=f"comp:{name}", V=cv, F=cf,
                 color=PALETTE[i % len(PALETTE)], alpha=0.6, enabled=False,
+            ))
+
+    if diff and refs:
+        import trimesh
+
+        from cadlib import diff as diffmod
+        from cadlib.meshops import _cq_as_trimesh, _stl_as_trimesh
+
+        rep = _cq_as_trimesh(obj, min(tol, 0.05))
+        kit = _stl_as_trimesh(refs[0], center="xy")
+        added, missing = diffmod.signed_diff(rep, kit)
+        for label, dm, other, color in (
+            ("diff:added", added, kit, RED),
+            ("diff:missing", missing, rep, BLUE),
+        ):
+            bl = diffmod.sites(dm, other)
+            if not bl:
+                continue
+            m = trimesh.util.concatenate([b["mesh"] for b in bl])
+            scene.append(dict(
+                name=label, V=np.asarray(m.vertices),
+                F=np.asarray(m.faces), color=color, alpha=0.9,
             ))
     return scene
 
@@ -235,7 +264,7 @@ def _views_ui(ps, psim, part: str, views: dict, ui: dict) -> None:
         _save_views(part, views)
 
 
-def watch(name: str, components=False, heatmap=False, tol=0.1) -> int:
+def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1) -> int:
     """Open the window on parts.<name> and live-reload it on every save.
 
     Rebuilds run in a SUBPROCESS, not a thread: OCCT booleans and the
@@ -261,6 +290,8 @@ def watch(name: str, components=False, heatmap=False, tol=0.1) -> int:
             cmd.append("--components")
         if heatmap:
             cmd.append("--heatmap")
+        if diff:
+            cmd.append("--diff")
         return subprocess.Popen(cmd)
 
     ps.set_program_name(f"cad polyview — {name}")
@@ -273,7 +304,7 @@ def watch(name: str, components=False, heatmap=False, tol=0.1) -> int:
     import polyscope.imgui as psim
 
     t0 = time.time()                         # first build synchronously
-    names = _apply_scene(ps, _build_scene(mod, components, heatmap, tol))
+    names = _apply_scene(ps, _build_scene(mod, components, heatmap, tol, diff=diff))
     print(f"built {name} in {time.time() - t0:.1f}s")
 
     views = _load_views(name)
@@ -336,12 +367,14 @@ def _worker_main(argv: list[str]) -> int:
     ap.add_argument("--tol", type=float, default=0.1)
     ap.add_argument("--components", action="store_true")
     ap.add_argument("--heatmap", action="store_true")
+    ap.add_argument("--diff", action="store_true")
     a = ap.parse_args(argv)
 
     from cadlib import registry
 
     t0 = time.time()
-    scene = _build_scene(registry.load_part(a.name), a.components, a.heatmap, a.tol)
+    scene = _build_scene(registry.load_part(a.name), a.components, a.heatmap, a.tol,
+                         diff=a.diff)
     Path(a.out).write_bytes(pickle.dumps(scene))
     print(f"rebuilt {a.name} in {time.time() - t0:.1f}s")
     return 0

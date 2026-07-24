@@ -32,7 +32,7 @@ packages = ["cadlib", "parts"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["parts"]
+testpaths = ["parts", "cadlib"]
 
 [tool.ruff]
 line-length = 100
