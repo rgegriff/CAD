@@ -1,0 +1,105 @@
+# STL → parametric CadQuery: the remodel process
+
+The goal is never "a mesh that matches" — it's a CadQuery program a human
+could have written: named features, driven parameters, and geometry whose
+construction mirrors the part's *function*. The Gen7 base replica is the
+first test article; the process below is part-agnostic.
+
+The core loop, at every stage:
+
+    measure → model → verify → diagnose → fix → re-verify
+
+with tools that *diagnose* (name a defect and its location) rather than
+*grade* (emit a percentile). A part is done when the probes can no longer
+find a functional difference — not when the deviation number looks small.
+
+## Stage 0 — orient
+
+Load the STL as a reference (`cadlib.reference`, usually `center="xy"`),
+look at it in `cad polyview`, and answer the assembly questions first:
+what mounts to it, what passes through it, what does each face touch?
+(See the memory rule: identify a feature's purpose before trusting a
+section reading.) Mating STLs, if you have them, are evidence — keep them
+in `references/`.
+
+## Stage 1 — census the facts
+
+    cad holes <ref.stl>              # every hole: r, depth, steps, BLIND/THROUGH
+    python tools/profiles.py x 18.7  # section recipes: lines + arcs w/ radii
+    python tools/sections.py z 35.32 -v   # loop survey at a station
+
+`cad holes` output is paste-ready Python — hole tables are generated, not
+transcribed. Profiles emit arcs with real radii, so blends become
+`fillet()`/`threePointArc()` operations instead of chord soup.
+
+**Trap this stage exists to prevent:** transcribing an outcome instead of
+recovering a recipe. If a profile has 20 vertices, you haven't finished
+measuring — find the arcs, find what's mirrored, find what's driven by
+what.
+
+## Stage 2 — recover the big internal shapes
+
+For ducted/hollow parts, the cavity is a first-class object:
+
+    cad cavity <ref.stl> --seed X,Y,Z --axis NX,NY,NZ \
+        --cap PX,PY,PZ,NX,NY,NZ,R [--cap ...] --rmin 1.9 --close 2.5
+
+- `--seed`: a point deep in the cavity (probe for clearance first).
+- `--cap`: flat lids over the openings you *chose* as the chamber
+  boundary. Big openings can't be sealed automatically — where the
+  chamber ends is a modeling decision.
+- `--rmin`: half-width below which passages are sealed (keeps drills from
+  leaking the flood fill). Must sit between the biggest drill radius and
+  the narrowest real passage. Symptoms: "leaks to the outside" → add a
+  cap or raise; tiny fragment → lower.
+- `--close`: half-width of the widest *gut* (vane/bar/core strut) to
+  erase per-station, recovering the pre-guts hollow.
+
+Outputs: the cavity STL (also the CFD fluid domain) and fitted station
+profiles — circle/roundrect/obround per station plus trends ("radius
+18.9→12.2, linear; center droops +0.94/mm"). That table IS the parametric
+recipe for the chamber. Model the hollow from it as a fixed named solid;
+model guts as things *added into* it. Known limit: stations read
+~0.15–0.25mm small (voxel + reclaim residual at pitch 0.2) — confirm
+exact rims from `profiles`/`sections`, use cavity stations for shape,
+trend, and topology.
+
+## Stage 3 — model
+
+Human work, by design. Components with names and purposes; parameters
+that drive; construction order that mirrors function (hollow first, guts
+added, drills last). The probes only make this *informed* — they don't
+replace it.
+
+## Stage 4 — verify functionally, not just dimensionally
+
+    cad holes <part> --vs <ref.stl>   # per-hole: status + depth mismatches
+    cad diff <part>                   # signed deviation sites, attributed
+    cad polyview <part> --diff        # red = added, blue = missing, live
+
+`cad diff` reports *sites* (connected patches deeper than `--tol`),
+attributed against `components()` — "inside: body, near: arch_cut" names
+the suspect. `--vs` turns "the top cap wouldn't fit" into a red line
+before anything is printed.
+
+**Triage rule:** a mismatch is a claim, not a verdict. Probe the disputed
+point in BOTH meshes (`mesh.contains`) before deciding whether the tool,
+the replica, or your reading of the kit is wrong. All three have
+happened; the fin bug was all three at once.
+
+## Stage 5 — close the loop
+
+Fix one cause at a time, re-run the probe that found it, and only then
+`cad diff` for the global picture. Keep discrepancies you *choose* not to
+match (remix decisions) written down next to the code — the difference
+between a remix choice and a misread is documentation.
+
+## Known gaps (candidates for pass 3)
+
+- Curved-centerline station marching (current: single straight axis).
+- Census chaining can fragment a hole stack at big radius steps
+  (counterbore cones read as separate holes in one mesh, merged in the
+  other) — compare-mode noise to tune out.
+- Blend recovery is 2D (per-section arcs); no 3D fillet-surface fitting.
+- Interface verification against mating STLs (bolt-pattern + clearance
+  checks) — `diff`'s containment machinery is the substrate.

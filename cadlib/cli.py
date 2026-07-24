@@ -123,6 +123,13 @@ def cmd_holes(args) -> int:
     found = holes.census(
         mesh, axes, pitch=args.pitch, r_max=args.max_r
     )
+    if args.vs:
+        other = holes.census(
+            holes.load_target(args.vs, center=center), axes,
+            pitch=args.pitch, r_max=args.max_r,
+        )
+        print(holes.report_compare(found, other, labels=(args.target, args.vs)))
+        return 0
     print(holes.report(found, as_python=not args.no_python))
     print(f"{len(found)} holes found")
     return 0
@@ -221,6 +228,28 @@ def test_builds_valid():
 '''
 
 
+def cmd_cavity(args) -> int:
+    from . import cavity
+
+    def vec(s):
+        return tuple(float(t) for t in s.split(","))
+
+    caps = []
+    for spec in args.cap or []:
+        vals = vec(spec)
+        if len(vals) != 7:
+            print(f"--cap wants px,py,pz,nx,ny,nz,r — got {spec!r}")
+            return 1
+        caps.append((vals[0:3], vals[3:6], vals[6]))
+    center = {"none": False, "xy": "xy", "xyz": True}[args.center]
+    print(cavity.run(
+        args.target, seed=vec(args.seed), axis=vec(args.axis), caps=caps,
+        pitch=args.pitch, r_min=args.rmin, close_r=args.close, step=args.step,
+        center=center, out=args.out,
+    ))
+    return 0
+
+
 def cmd_new(args) -> int:
     name = args.name
     root = Path("parts") / name
@@ -312,7 +341,34 @@ def main(argv=None) -> int:
                          help="ignore circles larger than this radius")
     p_holes.add_argument("--no-python", action="store_true",
                          help="skip the paste-ready python block")
+    p_holes.add_argument("--vs", metavar="OTHER",
+                         help="compare against another mesh/part: report "
+                              "status/depth mismatches and unmatched holes")
     p_holes.set_defaults(func=cmd_holes)
+
+    p_cav = sub.add_parser(
+        "cavity", help="recover an internal cavity: fluid-domain STL + "
+                       "fitted station profiles of the pre-guts hollow"
+    )
+    p_cav.add_argument("target", help="mesh path or part name")
+    p_cav.add_argument("--seed", required=True, metavar="X,Y,Z",
+                       help="a point inside the cavity")
+    p_cav.add_argument("--axis", default="0,0,1", metavar="X,Y,Z",
+                       help="station-march direction (default +Z)")
+    p_cav.add_argument("--cap", action="append", metavar="PX,PY,PZ,NX,NY,NZ,R",
+                       help="disk lid over a big opening (repeatable)")
+    p_cav.add_argument("--pitch", type=float, default=0.2, help="voxel size (mm)")
+    p_cav.add_argument("--rmin", type=float, default=1.2,
+                       help="min passage half-width; narrower passages are "
+                            "sealed so drillings can't leak (default 1.2)")
+    p_cav.add_argument("--close", type=float, default=1.5,
+                       help="station closing radius: guts thinner than ~2x "
+                            "this are erased from the hollow (default 1.5)")
+    p_cav.add_argument("--step", type=float, default=1.0,
+                       help="station spacing (mm)")
+    p_cav.add_argument("--center", default="xy", choices=["none", "xy", "xyz"])
+    p_cav.add_argument("--out", help="cavity STL path (default build/<stem>_cavity.stl)")
+    p_cav.set_defaults(func=cmd_cavity)
 
     args = parser.parse_args(argv)
     return args.func(args)

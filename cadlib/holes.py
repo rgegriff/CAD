@@ -50,7 +50,7 @@ def load_target(target: str, center: str | bool = "xy", tess: float = 0.02):
     return heal(_cq_as_trimesh(registry.load_part(target).build(), tess))
 
 
-@dataclass
+@dataclass(eq=False)
 class Hole:
     axis_name: str
     axis: np.ndarray
@@ -236,6 +236,56 @@ def census(mesh, axes: dict | None = None, pitch=0.1, fit_tol=0.06,
         for ir, (h, key) in enumerate(owners):
             h.ends[key]["next"] = nxt.get(ir)
     return holes
+
+
+def compare(ours: list[Hole], theirs: list[Hole], perp_tol=0.5, r_tol=0.2):
+    """Match two censuses hole-by-hole and diff what matters: status
+    (BLIND vs THROUGH) and depth. Returns (mismatches, only_ours,
+    only_theirs) where a mismatch is (hole_a, hole_b, [reasons])."""
+    unmatched = list(theirs)
+    mismatches, only_ours = [], []
+    for a in ours:
+        best = None
+        for b in unmatched:
+            if (a.axis_name == b.axis_name
+                    and np.linalg.norm(a.perp - b.perp) < perp_tol
+                    and abs(a.bore_r - b.bore_r) < r_tol
+                    and not (a.t1 < b.t0 - 1.0 or b.t1 < a.t0 - 1.0)):
+                best = b
+                break
+        if best is None:
+            only_ours.append(a)
+            continue
+        unmatched.remove(best)
+        reasons = []
+        if a.status != best.status:
+            reasons.append(f"status {a.status} vs {best.status}")
+        if abs(a.depth - best.depth) > 0.5:
+            reasons.append(f"depth {a.depth:.2f} vs {best.depth:.2f}")
+        if reasons:
+            mismatches.append((a, best, reasons))
+    return mismatches, only_ours, unmatched
+
+
+def report_compare(ours, theirs, labels=("A", "B")) -> str:
+    mism, only_a, only_b = compare(ours, theirs)
+    la, lb = labels
+    lines = [f"hole census: {la}={len(ours)} holes, {lb}={len(theirs)} holes"]
+    if not (mism or only_a or only_b):
+        lines.append("all holes match.")
+        return "\n".join(lines)
+    if mism:
+        lines.append(f"-- {len(mism)} mismatches --")
+        for a, b, reasons in mism:
+            lines.append(f"  {a.axis_name}  {_fmt_pos(a)}  r={a.bore_r:.2f}: "
+                         + "; ".join(reasons))
+    for label, hs in ((la, only_a), (lb, only_b)):
+        if hs:
+            lines.append(f"-- only in {label}: {len(hs)} --")
+            for h in hs:
+                lines.append(f"  {h.axis_name}  {_fmt_pos(h)}  r={h.bore_r:.2f}  "
+                             f"{h.status} depth {h.depth:.2f}")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

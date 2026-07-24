@@ -9,6 +9,8 @@ dependencies = [
     "ocp_vscode",
     "polyscope>=2.6.1",
     "rtree>=1.4.1",
+    "scikit-image>=0.26.0",
+    "shapely>=2.1.2",
     "trimesh>=4.12.2",
 ]
 
