@@ -116,25 +116,28 @@ POCKET = [
     (26.0, 66.0), (26.0, 48.90),
 ]
 
-# Column inner-wall clearance (x, z), extruded along y: bounds every rear cut
-# so the columns keep their measured stepped inner faces. Two widths: the
-# NARROW profile holds the walls at 12.42 through the drill-hole band, and
-# the WIDE profile carries the full measured relief steps. build combines
-# them so the wide relief "fins" stop short of the drill holes (a remix
-# choice — the kit runs the recess straight through the z=28.5 bores,
-# leaving them open-ended) while the feet keep their measured footprint.
-_COLS_WIDE = [
-    (13.50, 24.70), (13.50, 28.72), (12.42, 29.80), (12.42, 47.14),
-    (13.50, 48.22), (13.50, 52.00), (13.00, 52.00), (13.00, 56.00),
+# Column inner-wall clearance (x, z), extruded along y: bounds every rear
+# cut. The kit's inner face is NOT one x — it varies with y (measured at
+# z=35.32 and y=23): the bay reaches x=13.50 through the side-bore band, so
+# the y=11.66 bores open into it at 13.58 (cad holes: THROUGH); the column
+# juts inboard to 12.42 only in a chamfered strip behind y=21.41. An earlier
+# revision read that 12.42 rear strip as the face of the whole band and
+# grew "fins" that blocked the bores — which is why the top cap wouldn't
+# mount. The clip carries the 13.50 face; the y-dependent exceptions below
+# are carved OUT of the cutter so their material survives.
+COLS = [
+    (13.50, 24.70), (13.50, 52.00), (13.00, 52.00), (13.00, 56.00),
     (12.35, 56.00), (12.35, 66.0),
 ]
-_COLS_NARROW = [
-    (12.42, 24.70), (12.42, 47.14),
-    (13.50, 48.22), (13.50, 52.00), (13.00, 52.00), (13.00, 56.00),
-    (12.35, 56.00), (12.35, 66.0),
-]
-COLS_FIN_STOP_Y = 9.0    # fins end 0.6 clear of the z=28.5 holes (y=11.66, r 2.06)
-COLS_FEET_TOP_Z = 27.6   # below this the 13.5 wall is the measured foot line
+# Rear relief strip (x, z): face 12.42 between the 45deg chamfers, only
+# behind y=REAR_RELIEF_Y0.
+_REAR_RELIEF = [(13.50, 28.72), (12.42, 29.80), (12.42, 47.14), (13.50, 48.22)]
+REAR_RELIEF_Y0 = 21.41
+# Ahead of the bores the kit wall actually thickens toward the duct (inner
+# face ~10.5, the bell outer wall). Modeling that belongs with the duct;
+# for now the band keeps its previous 12.42 face so this fix only opens
+# the bore band, without carving new material out of the wall.
+WALL_BAND_Y1 = 9.59
 
 def _cols_profile(half):
     return half + [(-x, z) for x, z in reversed(half)]
@@ -213,10 +216,15 @@ class Params:
     back_hole_z: tuple = (31.62, 44.07)
     wing_hole_y: float = 18.109
     wing_hole_z: tuple = (29.02, 47.017)
-    slot_center: tuple = (17.71, 38.02)   # (y, z), Ø5 x 10 obround along x
+    # Cross-slot: 5 x 10 rounded rect (NOT an obround — cad profiles fits the
+    # kit's corners at r~1.03, where a Ø5 slot end would read r=2.5).
+    slot_center: tuple = (17.71, 38.02)   # (y, z), long axis along z
+    slot_size: tuple = (5.0, 10.0)        # (width y, length z)
+    slot_corner_r: float = 1.0
     window1_y: tuple = (-14.0, -7.8)      # side windows through x 17.45..20
     window2_y: tuple = (8.15, 15.16)
     window_top: float = 48.0
+    window_fillet: float = 1.3            # kit top-corner rounds (measured 1.30-1.32)
     # M3 holes in the inner wall behind each window (probe/sensor mounts).
     side1_holes: tuple = ((-10.893, 28.52), (-10.894, 35.32))
     side2_holes: tuple = ((11.658, 28.52), (11.658, 35.32), (11.661, 42.12))
@@ -313,16 +321,23 @@ def _arch_cut(p: Params) -> cq.Workplane:
     pocket = _prism_yz(POCKET, -8.81, 8.81)
     sy, sz, sr = p.arch_sphere
     sphere = cq.Workplane(obj=cq.Solid.makeSphere(sr, cq.Vector(0, sy, sz)))
-    # clip = narrow walls everywhere, plus the wide relief only where it
-    # can't reach the drill holes: ahead of them, and down in the feet
-    narrow = cq.Workplane("XZ").polyline(_cols_profile(_COLS_NARROW)).close().extrude(60, both=True)
-    wide = cq.Workplane("XZ").polyline(_cols_profile(_COLS_WIDE)).close().extrude(60, both=True)
-    front = cq.Workplane("XY").box(40, 60, 90, centered=(True, False, False)) \
-        .translate((0, COLS_FIN_STOP_Y - 60, 0))
-    feet = cq.Workplane("XY").box(40, 60, COLS_FEET_TOP_Z, centered=(True, True, False))
-    clip = narrow.union(wide.intersect(front)).union(wide.intersect(feet))
+    clip = cq.Workplane("XZ").polyline(_cols_profile(COLS)).close().extrude(60, both=True)
     blade = _prism_yz(RIB, -0.42, 0.42)
     cut = vault.union(bay).union(pocket).union(sphere).intersect(clip).cut(blade)
+    # y-dependent inner-face exceptions (see COLS): material carved out of
+    # the cutter here stays on the part
+    rear = (
+        cq.Workplane("XZ", origin=(0, 26.0, 0))
+        .polyline(_REAR_RELIEF).close()
+        .extrude(26.0 - REAR_RELIEF_Y0)
+    )
+    front = (
+        cq.Workplane("XY")
+        .box(13.50 - 12.42, WALL_BAND_Y1 - 2.10, 51.02 - 27.6, centered=False)
+        .translate((12.42, 2.10, 27.6))
+    )
+    for keep in (rear, front):
+        cut = cut.cut(keep).cut(keep.mirror("YZ"))
     # the ARCH profile's front boundary is measured near the centerline; the
     # full-width extrusion juts "arms" into bell territory at high |x|. They
     # only ever cut air the bell already removed, but trimming them keeps
@@ -339,14 +354,16 @@ def _windows_and_slot(p: Params) -> list[cq.Workplane]:
                 _prism_yz([(y0, 24.7), (y1, 24.7), (y1, p.window_top), (y0, p.window_top)],
                           x0, x1)
                 .edges("|X and >Z")
-                .fillet(1.0)
+                .fillet(p.window_fillet)
             )
             cuts.append(w)
     sy, sz = p.slot_center
+    sw, sl = p.slot_size
     slot = (
         cq.Workplane("YZ", origin=(12.0, 0, 0))
         .center(sy, sz)
-        .slot2D(10.0, 5.0, 90)
+        .rect(sw - 2 * p.slot_corner_r, sl - 2 * p.slot_corner_r)
+        .offset2D(p.slot_corner_r)
         .extrude(9.2)
     )
     cuts += [slot, slot.mirror("YZ")]
