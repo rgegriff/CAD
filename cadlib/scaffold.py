@@ -13,7 +13,7 @@ Generated package:
     features.md     one row per detected pattern group — purpose column
                     is TODO on purpose: that's S3, the human's call
     interfaces.py   HoleReq per censused hole, statuses as measured
-    views/*.svg     annotated top/front/side + auto cutaways
+    views/*.svg     annotated top/bottom/front/side + auto cutaways
     test_<name>.py  bbox-vs-reference + valid-solid gates
 """
 
@@ -117,7 +117,7 @@ enforced in interfaces.py.
 |---|---|---|---|---|---|
 {rows}
 
-Views: [top](views/top.svg) · [front](views/front.svg) · [side](views/side.svg){cut_links}
+Views: [top](views/top.svg) · [bottom](views/bottom.svg) · [front](views/front.svg) · [side](views/side.svg){cut_links}
 
 Open questions:
 - (add what the probes can't answer — every blank purpose cell above)

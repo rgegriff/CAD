@@ -391,7 +391,7 @@ def main(argv=None) -> int:
     p_holes.set_defaults(func=cmd_holes)
 
     p_views = sub.add_parser(
-        "views", help="annotated SVG sheets: top/front/side + auto cutaways"
+        "views", help="annotated SVG sheets: top/bottom/front/side + auto cutaways"
     )
     p_views.add_argument("target", help="mesh path or part name")
     p_views.add_argument("--out", help="output dir (default build/views/<stem>)")

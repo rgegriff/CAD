@@ -1,13 +1,16 @@
 """`cad views` — annotated SVG engineering views of a mesh or part.
 
 Part of S5 (emission): the scaffold's visual dossier. Orthographic
-projections (top / front / side) with hole annotations from the census and
-pattern grouping, overall dimensions, and — when the part has internal
-structure — hatched cut-away sections through the principal mid-planes.
-Simple parts get two or three outline views; ducted parts get cutaways.
+projections (top / bottom / front / side) drawn as real line drawings —
+silhouette plus projected *feature edges* (creases between camera-facing
+faces), so a view shows the bore rim, grille, and windows instead of a
+blob outline. Hole callouts come from the census grouped by pattern;
+sheets carry overall dimensions and a 10mm scale bar. Cut-aways are
+placed at the station that reveals the most *enclosed* internal structure
+(interior rings), not the busiest wall clutter.
 
 Everything is hand-rolled SVG: no rendering deps, crisp lines, text is
-selectable. Distances are mm; each sheet carries a 10mm scale bar.
+selectable. Distances are mm.
 """
 
 from __future__ import annotations
@@ -18,13 +21,16 @@ import numpy as np
 
 # view name -> (normal, u basis, v basis): looking along -normal, u right, v up
 VIEWS = {
-    "top":   ((0, 0, 1),  (1, 0, 0), (0, 1, 0)),
-    "front": ((0, -1, 0), (1, 0, 0), (0, 0, 1)),
-    "side":  ((1, 0, 0),  (0, 1, 0), (0, 0, 1)),
+    "top":    ((0, 0, 1),  (1, 0, 0),  (0, 1, 0)),
+    "bottom": ((0, 0, -1), (1, 0, 0),  (0, -1, 0)),
+    "front":  ((0, -1, 0), (1, 0, 0),  (0, 0, 1)),
+    "side":   ((1, 0, 0),  (0, 1, 0),  (0, 0, 1)),
 }
 
 _THROUGH, _BLIND = "#1565c0", "#c62828"
-_INK, _FILL, _DIM = "#263238", "#eceff1", "#607d8b"
+_INK, _FILL, _DIM, _EDGE = "#263238", "#eceff1", "#607d8b", "#455a64"
+_CHAR_W = 1.9          # ~mm per character at font-size 3.2
+_ROW_H = 5.0           # label row pitch
 
 
 def _rotated(mesh, n, u, v):
@@ -56,6 +62,31 @@ def _outline(rm):
         return [p for p in out if p.geom_type == "Polygon" and p.area > 0.5]
 
 
+def _feature_edges(rm, min_angle=32.0):
+    """Projected crease edges of camera-facing faces, as (n, 2, 2) segments.
+
+    What turns a silhouette into a drawing: edges where adjacent faces
+    break by more than min_angle, kept when at least one face looks at the
+    camera. No occlusion test — buried edges draw too, which reads like a
+    light hidden-line convention and is fine for an explanatory sheet.
+    """
+    ang = rm.face_adjacency_angles
+    keep = ang > np.radians(min_angle)
+    fa = rm.face_adjacency[keep]
+    nz = rm.face_normals[:, 2]
+    facing = (nz[fa[:, 0]] > 0.03) | (nz[fa[:, 1]] > 0.03)
+    edges = rm.face_adjacency_edges[keep][facing]
+    return rm.vertices[edges][:, :, :2]
+
+
+def _edges_svg(segs):
+    if not len(segs):
+        return []
+    d = "".join(f"M{a[0]:.2f},{-a[1]:.2f} L{b[0]:.2f},{-b[1]:.2f} "
+                for a, b in segs)
+    return [f'<path d="{d}" fill="none" stroke="{_EDGE}" stroke-width="0.12"/>']
+
+
 def _polys_svg(polys, fill, stroke, extra=""):
     out = []
     for poly in polys:
@@ -69,7 +100,7 @@ def _polys_svg(polys, fill, stroke, extra=""):
     return out
 
 
-def _dim_line(x0, y0, x1, y1, text, off=6.0):
+def _dim_line(x0, y0, x1, y1, text):
     """A dimension line with end ticks and centered text (SVG y already flipped)."""
     mx, my = (x0 + x1) / 2, (y0 + y1) / 2
     horiz = abs(y1 - y0) < 1e-6
@@ -86,16 +117,22 @@ def _dim_line(x0, y0, x1, y1, text, off=6.0):
 
 
 def _annotate_holes(groups, n, u, v, bounds):
-    """Circles + one leader label per pattern group, for holes ∥ the view."""
+    """Circles + one leader label per pattern group, for holes ∥ the view.
+
+    Returns (svg_parts, label_col_width, label_rows) so the sheet can size
+    itself around the text instead of clipping it.
+    """
     n = np.asarray(n, dtype=float)
     parts, labels = [], []
-    lx = bounds[1][0] + 8   # label column right of the part
+    texts = []
+    lx = bounds[1][0] + 8
     ly = -bounds[1][1]
     for g in groups:
         aligned = [h for h in g.holes if abs(abs(h.axis @ n) - 1) < 0.02]
         if not aligned:
             continue
         col = _THROUGH if aligned[0].status == "THROUGH" else _BLIND
+        status = "THRU" if aligned[0].status == "THROUGH" else "BLIND"
         pts = []
         for h in aligned:
             x, y = float(h.perp @ u), float(h.perp @ v)
@@ -109,20 +146,25 @@ def _annotate_holes(groups, n, u, v, bounds):
         x, y = max(pts, key=lambda p: p[0])
         tag = f"{len(aligned)}x " if len(aligned) > 1 else ""
         note = f" [{g.note}]" if g.note and len(aligned) > 1 else ""
+        text = f"{tag}Ø{2 * g.r:.2f} {status}{note}"
+        texts.append(text)
         labels.append(
             f'<line x1="{x:.2f}" y1="{-y:.2f}" x2="{lx:.2f}" y2="{ly:.2f}" '
             f'stroke="{col}" stroke-width="0.15" stroke-dasharray="1,0.7"/>'
             f'<text x="{lx + 1:.2f}" y="{ly + 1:.2f}" font-size="3.2" '
-            f'fill="{col}">{tag}&#216;{2 * g.r:.2f} {aligned[0].status}{note}</text>'
+            f'fill="{col}">{text}</text>'
         )
-        ly += 6
-    return parts + labels
+        ly += _ROW_H
+    col_w = (8 + 2 + _CHAR_W * max(map(len, texts))) if texts else 0
+    return parts + labels, col_w, len(texts)
 
 
-def _sheet(name, title, body, bounds):
+def _sheet(name, title, body, bounds, extra_right=6.0, extra_bottom=0.0):
     (x0, y0), (x1, y1) = bounds
     pad = 18
-    vb = (x0 - pad, -(y1 + pad), (x1 - x0) + 2 * pad + 34, (y1 - y0) + 2 * pad)
+    vb = (x0 - pad, -(y1 + pad),
+          (x1 - x0) + 2 * pad + extra_right,
+          (y1 - y0) + 2 * pad + extra_bottom)
     dims = (
         _dim_line(x0, -(y0 - pad / 2), x1, -(y0 - pad / 2), f"{x1 - x0:.2f}")
         + _dim_line(x0 - pad / 2, -y0, x0 - pad / 2, -y1, f"{y1 - y0:.2f}")
@@ -144,12 +186,50 @@ def _sheet(name, title, body, bounds):
     )
 
 
+def _bounds(polys):
+    pts = np.vstack([np.asarray(p.exterior.coords) for p in polys])
+    return pts.min(0), pts.max(0)
+
+
+def _section_polys(sec):
+    """Section -> polygons in the rotated-mesh (u, v) frame, healed."""
+    from shapely.errors import GEOSException
+    from shapely.geometry import Polygon
+    from shapely.validation import make_valid
+
+    planar, T = sec.to_2D()
+    Tt = np.asarray(T).T
+
+    def back(ring):
+        q = np.c_[ring, np.zeros(len(ring)), np.ones(len(ring))] @ Tt
+        return q[:, :2]
+
+    polys = []
+    for poly in planar.polygons_full:
+        raw = Polygon(
+            back(np.asarray(poly.exterior.coords)),
+            [back(np.asarray(i.coords)) for i in poly.interiors],
+        )
+        fixed = make_valid(raw)
+        for g in (fixed.geoms if hasattr(fixed, "geoms") else [fixed]):
+            if g.geom_type == "Polygon" and g.area > 0.05:
+                polys.append(g)
+    try:
+        import shapely as _sh
+
+        merged = _sh.union_all(polys, grid_size=0.01)
+        polys = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
+    except GEOSException:
+        pass   # draw unmerged — cosmetic only
+    return polys
+
+
 def make_views(mesh, groups, name: str, out_dir: str | Path,
                cuts="auto") -> list[Path]:
     """Write the SVG sheets; returns their paths.
 
-    cuts: "auto" (cutaway per principal mid-plane that reveals internal
-    loops), list of axis names ("x","y","z"), or () for none.
+    cuts: "auto" (cutaways where enclosed internal structure shows),
+    a list of axis names ("x","y","z") to force, or () for none.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -159,78 +239,51 @@ def make_views(mesh, groups, name: str, out_dir: str | Path,
         rm = _rotated(mesh, np.asarray(n, float), np.asarray(u, float),
                       np.asarray(v, float))
         polys = _outline(rm)
-        b = (np.vstack([np.asarray(p.exterior.coords) for p in polys]).min(0),
-             np.vstack([np.asarray(p.exterior.coords) for p in polys]).max(0))
+        b = _bounds(polys)
         body = _polys_svg(polys, _FILL, _INK)
-        body += _annotate_holes(groups, n, np.asarray(u, float),
-                                np.asarray(v, float), b)
+        body += _edges_svg(_feature_edges(rm))
+        notes, col_w, rows = _annotate_holes(
+            groups, n, np.asarray(u, float), np.asarray(v, float), b)
+        body += notes
+        extra_b = max(0.0, rows * _ROW_H - (b[1][1] - b[0][1]))
         p = out_dir / f"{vname}.svg"
-        p.write_text(_sheet(name, f"{vname} view", body, b))
+        p.write_text(_sheet(name, f"{vname} view", body, b,
+                            extra_right=col_w + 4, extra_bottom=extra_b))
         written.append(p)
 
-    axis_names = {"x": ("side", VIEWS["side"]), "y": ("front", VIEWS["front"]),
-                  "z": ("top", VIEWS["top"])}
-    chosen = []
-    for axn, (vname, (n, u, v)) in axis_names.items():
+    # cut-aways: for each axis pick the station whose section ENCLOSES the
+    # most internal structure (interior rings) — wall clutter has many
+    # loops but no rings, and makes useless sheets
+    axis_views = {"x": VIEWS["side"], "y": VIEWS["front"], "z": VIEWS["top"]}
+    candidates = []
+    for axn, (n, u, v) in axis_views.items():
         rm = _rotated(mesh, np.asarray(n, float), np.asarray(u, float),
                       np.asarray(v, float))
         z0, z1 = rm.bounds[0][2], rm.bounds[1][2]
-        # cut where the part is most interesting, not at the blind mid-plane:
-        # scan interior stations and keep the one revealing the most loops
         best = None
-        for f in np.linspace(0.15, 0.85, 8):
-            s = rm.section(plane_origin=[0, 0, z0 + f * (z1 - z0)],
-                           plane_normal=[0, 0, 1])
+        for f in np.linspace(0.15, 0.85, 10):
+            zc = z0 + f * (z1 - z0)
+            s = rm.section(plane_origin=[0, 0, zc], plane_normal=[0, 0, 1])
             if s is None:
                 continue
-            nloops = len(s.discrete)
-            if best is None or nloops > best[0]:
-                best = (nloops, z0 + f * (z1 - z0), s)
+            polys = _section_polys(s)
+            rings = sum(len(p.interiors) for p in polys)
+            if best is None or rings > best[0]:
+                best = (rings, zc, polys)
         if best is None:
             continue
-        _, zmid, sec = best
-        planar, T = sec.to_2D()
-        # to_2D's frame is arbitrary in-plane; map rings back through T into
-        # the rotated-mesh frame, where (x, y) IS this view's (u, v)
-        from shapely.errors import GEOSException
-        from shapely.geometry import Polygon
-        from shapely.validation import make_valid
-
-        def _back(ring):
-            q = np.c_[ring, np.zeros(len(ring)), np.ones(len(ring))] @ np.asarray(T).T
-            return q[:, :2]
-
-        polys = []
-        for poly in planar.polygons_full:
-            raw = Polygon(
-                _back(np.asarray(poly.exterior.coords)),
-                [_back(np.asarray(i.coords)) for i in poly.interiors],
-            )
-            fixed = make_valid(raw)
-            for g in (fixed.geoms if hasattr(fixed, "geoms") else [fixed]):
-                if g.geom_type == "Polygon" and g.area > 0.05:
-                    polys.append(g)
-        try:
-            import shapely as _sh
-            merged = _sh.union_all(polys, grid_size=0.01)
-            polys = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
-        except GEOSException:
-            pass   # draw unmerged — cosmetic only
-        loops = sum(1 + len(p.interiors) for p in polys)
-        if cuts == "auto" and loops < 3:
+        rings, zc, polys = best
+        forced = isinstance(cuts, (list, tuple)) and axn in cuts
+        if not forced and (cuts != "auto" or rings < 2):
             continue
-        if isinstance(cuts, (list, tuple)) and axn not in cuts:
-            continue
-        chosen.append((loops, axn, vname, rm, polys, zmid))
-    chosen.sort(reverse=True)
-    for loops, axn, vname, rm, polys, zmid in chosen[:2]:
-        # planar frame of to_2D may be rotated; reproject section verts directly
+        candidates.append((rings, axn, rm, polys, zc))
+    candidates.sort(key=lambda c: -c[0])
+    for rings, axn, rm, polys, zc in candidates[:2]:
         under = _outline(rm)
-        b = (np.vstack([np.asarray(p.exterior.coords) for p in under]).min(0),
-             np.vstack([np.asarray(p.exterior.coords) for p in under]).max(0))
+        b = _bounds(under)
         body = _polys_svg(under, "none", "#b0bec5")
         body += _polys_svg(polys, "url(#hatch)", _INK)
-        world = {"x": zmid, "y": -zmid, "z": zmid}[axn]
+        world = {"x": zc, "y": -zc, "z": zc}[axn]
         p = out_dir / f"cut_{axn}.svg"
         p.write_text(_sheet(name, f"cutaway at {axn} = {world:.1f}", body, b))
         written.append(p)
