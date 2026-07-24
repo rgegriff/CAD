@@ -256,8 +256,10 @@ def _inplane_holes(groups, n, u, v):
 def _sheet(name, title, body, bounds, extra_right=6.0, extra_bottom=0.0):
     (x0, y0), (x1, y1) = bounds
     pad = 18
+    # the header must fit too: ~2.4mm/char at font-size 4.2
+    header_w = 2.4 * len(f"{name} — {title}") + 4
     vb = (x0 - pad, -(y1 + pad),
-          (x1 - x0) + 2 * pad + extra_right,
+          max((x1 - x0) + 2 * pad + extra_right, header_w + pad),
           (y1 - y0) + 2 * pad + extra_bottom)
     dims = (
         _dim_line(x0, -(y0 - pad / 2), x1, -(y0 - pad / 2), f"{x1 - x0:.2f}")
@@ -275,7 +277,7 @@ def _sheet(name, title, body, bounds, extra_right=6.0, extra_bottom=0.0):
         f'<line x1="0" y1="0" x2="0" y2="1.6" stroke="#90a4ae" stroke-width="0.35"/>'
         f"</pattern></defs>"
         f'<text x="{x0}" y="{-(y1 + pad - 5)}" font-size="4.2" fill="{_INK}" '
-        f'font-weight="bold">{name} &#8212; {title}</text>'
+        f'font-weight="bold">{name} — {title}</text>'
         + "".join(body) + dims + "</svg>"
     )
 
@@ -349,7 +351,7 @@ def make_views(mesh, groups, name: str, out_dir: str | Path,
         extra_b = max(0.0, rows * _ROW_H - (b[1][1] - b[0][1]))
         title = f"{vname} view"
         if vname.startswith("aux"):
-            title += f" &#8869; ({n[0]:.2f},{n[1]:.2f},{n[2]:.2f})"
+            title += f" ⊥ ({n[0]:.2f},{n[1]:.2f},{n[2]:.2f})"
         p = out_dir / f"{vname}.svg"
         p.write_text(_sheet(name, title, body, b,
                             extra_right=col_w + 4, extra_bottom=extra_b))
