@@ -159,17 +159,23 @@ def test_builds_valid_and_matches_envelope():
 def _hole_uvw(h):
     from .holes import _UV
 
-    _, ui, _, vi = _UV[h.axis_name]
-    return h.perp[ui], h.perp[vi]
+    if h.axis_name in _UV:
+        _, ui, _, vi = _UV[h.axis_name]
+        return h.perp[ui], h.perp[vi]
+    return h.perp[0], h.perp[2]      # tilted axis: dominant world coords
 
 
 def emit(name: str, ref: str, root: str | Path = "parts",
          center="xy") -> list[Path]:
     from . import holes as H
-    from . import patterns
+    from . import patterns, views
 
     mesh = H.load_target(ref, center=center)
-    census = [h for h in H.census(mesh) if h.axis_name in ("X", "Y", "Z")]
+    aux = views.aux_normals(mesh)
+    axes = dict(H.AXES_DEFAULT)
+    for i, nv in enumerate(aux):
+        axes[f"AUX{i + 1}"] = nv
+    census = H.census(mesh, axes)
     groups = patterns.detect(census)
 
     pkg = Path(root) / name
@@ -177,7 +183,7 @@ def emit(name: str, ref: str, root: str | Path = "parts",
         raise FileExistsError(f"{pkg} already exists")
     pkg.mkdir(parents=True)
     try:
-        return _emit_into(pkg, name, ref, census, groups, mesh)
+        return _emit_into(pkg, name, ref, census, groups, mesh, aux)
     except BaseException:
         import shutil
 
@@ -185,7 +191,7 @@ def emit(name: str, ref: str, root: str | Path = "parts",
         raise
 
 
-def _emit_into(pkg: Path, name, ref, census, groups, mesh) -> list[Path]:
+def _emit_into(pkg: Path, name, ref, census, groups, mesh, aux=()) -> list[Path]:
     from . import views
 
     written = []
@@ -193,7 +199,8 @@ def _emit_into(pkg: Path, name, ref, census, groups, mesh) -> list[Path]:
     holes_rows, param_rows, feat_rows, check_rows = [], [], [], []
     for gi, g in enumerate(groups):
         h0 = g.holes[0]
-        pname = f"g{gi}_{h0.axis_name.lower()}_{h0.status.lower()}"
+        xyz = h0.axis_name in ("X", "Y", "Z")
+        pname = f"g{gi}_{h0.axis_name.lower() if xyz else 'aux'}_{h0.status.lower()}"
         uvs = ", ".join(f"({u:.3f}, {v:.3f})" for u, v in map(_hole_uvw, g.holes))
         param_rows.append(f"    {pname}_r: float = {g.r:.2f}"
                           f"   # {len(g.holes)}x {g.kind} {g.note}".rstrip())
@@ -203,10 +210,19 @@ def _emit_into(pkg: Path, name, ref, census, groups, mesh) -> list[Path]:
         )
         for h in g.holes:
             u, v = _hole_uvw(h)
-            holes_rows.append(
-                f'    ("{h.axis_name}", {u:.3f}, {v:.3f}, {h.bore_r:.2f}, '
-                f'{h.t0:.2f}, {h.t1:.2f}, "{h.status}"),  # {pname}'
-            )
+            if xyz:
+                holes_rows.append(
+                    f'    ("{h.axis_name}", {u:.3f}, {v:.3f}, {h.bore_r:.2f}, '
+                    f'{h.t0:.2f}, {h.t1:.2f}, "{h.status}"),  # {pname}'
+                )
+            else:
+                e = tuple(round(float(x), 2) for x in h.point(h.t1))
+                a = tuple(round(float(x), 3) for x in h.axis)
+                holes_rows.append(
+                    f"    # {pname}: tilted axis {a} — drill r={h.bore_r:.2f} "
+                    f"depth {h.depth:.1f} from {e} (not cut by _holes; see "
+                    f"views/aux*.svg)"
+                )
             at = tuple(round(float(x), 3) for x in h.point(h.t1))
             ax = tuple(round(float(x), 3) for x in h.axis)
             check_rows.append(
@@ -226,7 +242,7 @@ def _emit_into(pkg: Path, name, ref, census, groups, mesh) -> list[Path]:
         holes_rows="\n".join(holes_rows), param_rows="\n".join(param_rows),
         bbox=bbox,
     ))
-    sheet_paths = views.make_views(mesh, groups, name, pkg / "views")
+    sheet_paths = views.make_views(mesh, groups, name, pkg / "views", aux=aux)
     cuts = [p for p in sheet_paths if p.stem.startswith("cut_")]
     cut_links = "".join(f" · [{p.stem}](views/{p.name})" for p in cuts)
     (pkg / "features.md").write_text(_FEATURES.format(

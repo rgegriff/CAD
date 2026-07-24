@@ -3,14 +3,21 @@
 Part of S5 (emission): the scaffold's visual dossier. Orthographic
 projections (top / bottom / front / side) drawn as real line drawings —
 silhouette plus projected *feature edges* (creases between camera-facing
-faces), so a view shows the bore rim, grille, and windows instead of a
-blob outline. Hole callouts come from the census grouped by pattern;
-sheets carry overall dimensions and a 10mm scale bar. Cut-aways are
-placed at the station that reveals the most *enclosed* internal structure
-(interior rings), not the busiest wall clutter.
+faces), depth-cued so near structure reads darker than buried structure.
+When the part has a dominant tilted planar face (a fan plate, a sloped
+deck), an *auxiliary view* looks straight down its normal, because holes
+drilled into that face are invisible to the XYZ frames.
 
-Everything is hand-rolled SVG: no rendering deps, crisp lines, text is
-selectable. Distances are mm.
+Annotation honesty rules:
+- a hole is only annotated in a view its OPEN end faces — a bottom sheet
+  never ghosts the top block's buried counterbores;
+- the side view also draws in-plane holes as dashed bore outlines, so a
+  reader sees that the tilted-face inserts and the y-drilled wells run in
+  different directions.
+
+Cut-aways land at the station that reveals the most *enclosed* internal
+structure (interior rings), not the busiest wall clutter. Everything is
+hand-rolled SVG: no rendering deps, crisp lines, selectable text, mm.
 """
 
 from __future__ import annotations
@@ -26,11 +33,50 @@ VIEWS = {
     "front":  ((0, -1, 0), (1, 0, 0),  (0, 0, 1)),
     "side":   ((1, 0, 0),  (0, 1, 0),  (0, 0, 1)),
 }
+_INPLANE = {"side"}          # views that also draw in-plane bores, dashed
 
 _THROUGH, _BLIND = "#1565c0", "#c62828"
 _INK, _FILL, _DIM, _EDGE = "#263238", "#eceff1", "#607d8b", "#455a64"
-_CHAR_W = 1.9          # ~mm per character at font-size 3.2
-_ROW_H = 5.0           # label row pitch
+_CHAR_W = 1.9                # ~mm per character at font-size 3.2
+_ROW_H = 5.0                 # label row pitch
+
+
+def _plane_basis(n, up_hint=(0, 0, 1.0)):
+    n = np.asarray(n, dtype=float)
+    n = n / np.linalg.norm(n)
+    up = np.asarray(up_hint, dtype=float)
+    if abs(up @ n) > 0.95:
+        up = np.array([1.0, 0, 0])
+    u = np.cross(up, n)
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    return n, u, v
+
+
+def aux_normals(mesh, min_frac=0.04, max_n=2):
+    """Dominant tilted planar directions: outward normals of big flat face
+    clusters that sit off the XYZ axes. These are the faces that deserve a
+    true auxiliary view (and an extra census axis)."""
+    from collections import defaultdict
+
+    n = mesh.face_normals
+    a = mesh.area_faces
+    tilted = np.abs(n).max(axis=1) < 0.97
+    if not tilted.any():
+        return []
+    acc: dict = defaultdict(float)
+    for k, ai in zip(map(tuple, np.round(n[tilted] * 20).astype(int)), a[tilted]):
+        acc[k] += ai
+    out = []
+    for k, area in sorted(acc.items(), key=lambda kv: -kv[1]):
+        if area < min_frac * a.sum() or len(out) == max_n:
+            break
+        v = np.array(k, dtype=float)
+        v /= np.linalg.norm(v)
+        if any(abs(v @ o) > 0.95 for o in out):
+            continue
+        out.append(v)
+    return out
 
 
 def _rotated(mesh, n, u, v):
@@ -63,28 +109,40 @@ def _outline(rm):
 
 
 def _feature_edges(rm, min_angle=32.0):
-    """Projected crease edges of camera-facing faces, as (n, 2, 2) segments.
+    """Projected crease edges of camera-facing faces + their view depth.
 
-    What turns a silhouette into a drawing: edges where adjacent faces
-    break by more than min_angle, kept when at least one face looks at the
-    camera. No occlusion test — buried edges draw too, which reads like a
-    light hidden-line convention and is fine for an explanatory sheet.
-    """
+    Returns (segments (n,2,2), depth (n,)) — depth is the mean camera-axis
+    coordinate, larger = nearer. No occlusion test; depth cueing does the
+    decluttering instead."""
     ang = rm.face_adjacency_angles
     keep = ang > np.radians(min_angle)
     fa = rm.face_adjacency[keep]
     nz = rm.face_normals[:, 2]
     facing = (nz[fa[:, 0]] > 0.03) | (nz[fa[:, 1]] > 0.03)
     edges = rm.face_adjacency_edges[keep][facing]
-    return rm.vertices[edges][:, :, :2]
+    pts = rm.vertices[edges]
+    segs = pts[:, :, :2]
+    length = np.linalg.norm(segs[:, 1] - segs[:, 0], axis=1)
+    ok = length > 0.25
+    return segs[ok], pts[ok, :, 2].mean(axis=1)
 
 
-def _edges_svg(segs):
+def _edges_svg(segs, depth):
+    """Three depth bands: near edges dark, buried edges faint."""
     if not len(segs):
         return []
-    d = "".join(f"M{a[0]:.2f},{-a[1]:.2f} L{b[0]:.2f},{-b[1]:.2f} "
-                for a, b in segs)
-    return [f'<path d="{d}" fill="none" stroke="{_EDGE}" stroke-width="0.12"/>']
+    out = []
+    qs = np.quantile(depth, [1 / 3, 2 / 3])
+    bands = np.digitize(depth, qs)                  # 0 far .. 2 near
+    for band, op in ((2, 0.95), (1, 0.45), (0, 0.18)):
+        sel = segs[bands == band]
+        if not len(sel):
+            continue
+        d = "".join(f"M{a[0]:.2f},{-a[1]:.2f} L{b[0]:.2f},{-b[1]:.2f} "
+                    for a, b in sel)
+        out.append(f'<path d="{d}" fill="none" stroke="{_EDGE}" '
+                   f'stroke-width="0.12" opacity="{op}"/>')
+    return out
 
 
 def _polys_svg(polys, fill, stroke, extra=""):
@@ -116,19 +174,27 @@ def _dim_line(x0, y0, x1, y1, text):
             f'text-anchor="{anchor}">{text}</text>')
 
 
+def _facing(h, n):
+    """True when the hole's open end looks at this view's camera."""
+    s = float(h.axis @ n)
+    entry = "hi" if s > 0 else "lo"
+    return bool(h.ends.get(entry, {}).get("air", True))
+
+
 def _annotate_holes(groups, n, u, v, bounds):
-    """Circles + one leader label per pattern group, for holes ∥ the view.
+    """Circles + one leader label per pattern group, for holes whose axis
+    matches the view AND whose open end faces the camera.
 
     Returns (svg_parts, label_col_width, label_rows) so the sheet can size
     itself around the text instead of clipping it.
     """
     n = np.asarray(n, dtype=float)
-    parts, labels = [], []
-    texts = []
+    parts, labels, texts = [], [], []
     lx = bounds[1][0] + 8
     ly = -bounds[1][1]
     for g in groups:
-        aligned = [h for h in g.holes if abs(abs(h.axis @ n) - 1) < 0.02]
+        aligned = [h for h in g.holes
+                   if abs(abs(h.axis @ n) - 1) < 0.02 and _facing(h, n)]
         if not aligned:
             continue
         col = _THROUGH if aligned[0].status == "THROUGH" else _BLIND
@@ -157,6 +223,34 @@ def _annotate_holes(groups, n, u, v, bounds):
         ly += _ROW_H
     col_w = (8 + 2 + _CHAR_W * max(map(len, texts))) if texts else 0
     return parts + labels, col_w, len(texts)
+
+
+def _inplane_holes(groups, n, u, v):
+    """Dashed bore outlines for holes lying IN the view plane — this is
+    how the side view shows that the tilted-face inserts and the y-drilled
+    holes run in different directions."""
+    n = np.asarray(n, dtype=float)
+    parts = []
+    for g in groups:
+        for h in g.holes:
+            if abs(h.axis @ n) > 0.05:
+                continue
+            e0, e1 = h.point(h.t0), h.point(h.t1)
+            p0 = np.array([e0 @ u, e0 @ v])
+            p1 = np.array([e1 @ u, e1 @ v])
+            d = p1 - p0
+            length = np.linalg.norm(d)
+            if length < 0.3:
+                continue
+            w = np.array([-d[1], d[0]]) / length * h.bore_r
+            col = _THROUGH if h.status == "THROUGH" else _BLIND
+            corners = [p0 + w, p1 + w, p1 - w, p0 - w]
+            path = "M" + " L".join(f"{c[0]:.2f},{-c[1]:.2f}" for c in corners) + " Z"
+            parts.append(
+                f'<path d="{path}" fill="none" stroke="{col}" '
+                f'stroke-width="0.22" stroke-dasharray="1.2,0.8" opacity="0.85"/>'
+            )
+    return parts
 
 
 def _sheet(name, title, body, bounds, extra_right=6.0, extra_bottom=0.0):
@@ -225,29 +319,39 @@ def _section_polys(sec):
 
 
 def make_views(mesh, groups, name: str, out_dir: str | Path,
-               cuts="auto") -> list[Path]:
+               cuts="auto", aux=()) -> list[Path]:
     """Write the SVG sheets; returns their paths.
 
-    cuts: "auto" (cutaways where enclosed internal structure shows),
-    a list of axis names ("x","y","z") to force, or () for none.
+    aux: tilted view normals (from aux_normals) — each gets a true
+    auxiliary view sheet. cuts: "auto" (cutaways where enclosed internal
+    structure shows), a list of axis names to force, or () for none.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
 
-    for vname, (n, u, v) in VIEWS.items():
-        rm = _rotated(mesh, np.asarray(n, float), np.asarray(u, float),
-                      np.asarray(v, float))
+    sheets = {k: (np.asarray(n, float), np.asarray(u, float), np.asarray(v, float))
+              for k, (n, u, v) in VIEWS.items()}
+    for i, nv in enumerate(aux):
+        n, u, v = _plane_basis(nv)
+        sheets[f"aux{i + 1}"] = (n, u, v)
+
+    for vname, (n, u, v) in sheets.items():
+        rm = _rotated(mesh, n, u, v)
         polys = _outline(rm)
         b = _bounds(polys)
         body = _polys_svg(polys, _FILL, _INK)
-        body += _edges_svg(_feature_edges(rm))
-        notes, col_w, rows = _annotate_holes(
-            groups, n, np.asarray(u, float), np.asarray(v, float), b)
+        body += _edges_svg(*_feature_edges(rm))
+        if vname in _INPLANE:
+            body += _inplane_holes(groups, n, u, v)
+        notes, col_w, rows = _annotate_holes(groups, n, u, v, b)
         body += notes
         extra_b = max(0.0, rows * _ROW_H - (b[1][1] - b[0][1]))
+        title = f"{vname} view"
+        if vname.startswith("aux"):
+            title += f" &#8869; ({n[0]:.2f},{n[1]:.2f},{n[2]:.2f})"
         p = out_dir / f"{vname}.svg"
-        p.write_text(_sheet(name, f"{vname} view", body, b,
+        p.write_text(_sheet(name, title, body, b,
                             extra_right=col_w + 4, extra_bottom=extra_b))
         written.append(p)
 

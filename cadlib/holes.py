@@ -130,15 +130,24 @@ def _chain_runs(a, circles, axis_name, pitch, perp_tol=0.15, r_step=0.15):
     return [h for h in runs if len(h.samples) >= 3]
 
 
-def _merge_coaxial(runs, pitch, perp_tol=0.2):
-    """Merge coaxial runs whose t-ranges touch — a counterbore step splits
-    the chain (radius jump), but it's one drilled stack."""
+def _merge_coaxial(runs, pitch, mesh=None, perp_tol=0.2, gap_max=4.0):
+    """Merge coaxial runs into one drilled stack. A counterbore step splits
+    the chain (radius jump), and cone/step transitions on faceted meshes
+    drop whole spans of sections — so beyond the small always-merge gap,
+    two coaxial runs merge whenever the axis midpoint between them is AIR:
+    one continuous air column is one hole, no magic gap constant."""
     runs = sorted(runs, key=lambda h: h.t0)
     merged: list[Hole] = []
     for h in runs:
         for m in merged:
-            if (np.linalg.norm(m.perp - h.perp) < perp_tol
-                    and h.t0 - m.t1 <= 2.5 * pitch):
+            if np.linalg.norm(m.perp - h.perp) >= perp_tol:
+                continue
+            gap = h.t0 - m.t1
+            join = gap <= 2.5 * pitch
+            if not join and gap <= gap_max and mesh is not None:
+                mid = h.point((m.t1 + h.t0) / 2)
+                join = not bool(mesh.contains(mid[None])[0])
+            if join:
                 m.samples.extend(h.samples)
                 m.samples.sort(key=lambda s: s[0])
                 break
@@ -200,7 +209,7 @@ def census(mesh, axes: dict | None = None, pitch=0.1, fit_tol=0.06,
         mids = np.array([h.point((h.t0 + h.t1) / 2) for h in runs])
         keep = mesh.contains(mids)
         runs = [h for h, solid in zip(runs, keep) if not solid]
-        runs = _merge_coaxial(runs, pitch)
+        runs = _merge_coaxial(runs, pitch, mesh=mesh)
         for h in runs:
             _segment_radius(h)
         holes.extend(runs)

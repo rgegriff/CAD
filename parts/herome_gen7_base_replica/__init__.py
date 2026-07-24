@@ -493,12 +493,14 @@ def _holes(p: Params) -> list[cq.Solid]:
             cuts += _insert_hole(
                 p, cq.Vector(sx * p.back_hole_x, 25.61, z), cq.Vector(0, -1, 0))
 
-    # wing through-holes (along -x, mirrored)
+    # wing through-holes (along -x, mirrored). Depth must clear the column
+    # inner face at 13.50 from the 20.82 entry (+0.3 bore start offset):
+    # 7.4 left a 0.22 web that made them BLIND — the kit runs them through.
     for sx in (1, -1):
         for z in p.wing_hole_z:
             cuts += _insert_hole(
                 p, cq.Vector(sx * 20.82, p.wing_hole_y, z),
-                cq.Vector(-sx, 0, 0), depth=7.4)
+                cq.Vector(-sx, 0, 0), depth=7.9)
 
     # rear-window probe/sensor mounts (side2; the airway-facing side1 pair
     # is drilled below with the ball-capped set)

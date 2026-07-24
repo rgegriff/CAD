@@ -269,12 +269,18 @@ def cmd_views(args) -> int:
 
     center = {"none": False, "xy": "xy", "xyz": True}[args.center]
     mesh = H.load_target(args.target, center=center)
-    groups = patterns.detect(H.census(mesh)) if not args.no_holes else []
+    aux = views.aux_normals(mesh)
+    groups = []
+    if not args.no_holes:
+        axes = dict(H.AXES_DEFAULT)
+        for i, nv in enumerate(aux):
+            axes[f"AUX{i + 1}"] = nv
+        groups = patterns.detect(H.census(mesh, axes))
     stem = Path(args.target).stem if "/" in args.target or "." in args.target \
         else args.target
     out = args.out or f"build/views/{stem}"
     cuts = tuple(args.cut) if args.cut else "auto"
-    for p in views.make_views(mesh, groups, stem, out, cuts=cuts):
+    for p in views.make_views(mesh, groups, stem, out, cuts=cuts, aux=aux):
         print(p)
     return 0
 
