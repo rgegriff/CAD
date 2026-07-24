@@ -130,6 +130,11 @@ def cmd_holes(args) -> int:
         )
         print(holes.report_compare(found, other, labels=(args.target, args.vs)))
         return 0
+    if args.patterns:
+        from . import patterns
+
+        print(patterns.describe(patterns.detect(found)))
+        return 0
     print(holes.report(found, as_python=not args.no_python))
     print(f"{len(found)} holes found")
     return 0
@@ -228,6 +233,14 @@ def test_builds_valid():
 '''
 
 
+def cmd_verify(args) -> int:
+    from . import verify
+
+    text, ok = verify.run(args.name)
+    print(text)
+    return 0 if ok else 1
+
+
 def cmd_cavity(args) -> int:
     from . import cavity
 
@@ -247,6 +260,35 @@ def cmd_cavity(args) -> int:
         pitch=args.pitch, r_min=args.rmin, close_r=args.close, step=args.step,
         center=center, out=args.out,
     ))
+    return 0
+
+
+def cmd_views(args) -> int:
+    from . import holes as H
+    from . import patterns, views
+
+    center = {"none": False, "xy": "xy", "xyz": True}[args.center]
+    mesh = H.load_target(args.target, center=center)
+    groups = patterns.detect(H.census(mesh)) if not args.no_holes else []
+    stem = Path(args.target).stem if "/" in args.target or "." in args.target \
+        else args.target
+    out = args.out or f"build/views/{stem}"
+    cuts = tuple(args.cut) if args.cut else "auto"
+    for p in views.make_views(mesh, groups, stem, out, cuts=cuts):
+        print(p)
+    return 0
+
+
+def cmd_scaffold(args) -> int:
+    from . import scaffold
+
+    written = scaffold.emit(args.name, args.ref, root=args.dir)
+    print(f"scaffolded part '{args.name}':")
+    for p in written:
+        print(f"  {p}")
+    print("\nnext: write _body() in "
+          f"{args.dir}/{args.name}/__init__.py, fill the purpose column in "
+          "features.md, then `cad verify` + `cad diff` close the loop.")
     return 0
 
 
@@ -344,7 +386,35 @@ def main(argv=None) -> int:
     p_holes.add_argument("--vs", metavar="OTHER",
                          help="compare against another mesh/part: report "
                               "status/depth mismatches and unmatched holes")
+    p_holes.add_argument("--patterns", action="store_true",
+                         help="group the census into mirror/rect/line patterns")
     p_holes.set_defaults(func=cmd_holes)
+
+    p_views = sub.add_parser(
+        "views", help="annotated SVG sheets: top/front/side + auto cutaways"
+    )
+    p_views.add_argument("target", help="mesh path or part name")
+    p_views.add_argument("--out", help="output dir (default build/views/<stem>)")
+    p_views.add_argument("--cut", action="append", choices=["x", "y", "z"],
+                         help="force a cutaway on this axis (repeatable)")
+    p_views.add_argument("--no-holes", action="store_true",
+                         help="skip the hole census annotations")
+    p_views.add_argument("--center", default="xy", choices=["none", "xy", "xyz"])
+    p_views.set_defaults(func=cmd_views)
+
+    p_sc = sub.add_parser(
+        "scaffold", help="emit a part package's measured-facts layer from a mesh"
+    )
+    p_sc.add_argument("name", help="new part name")
+    p_sc.add_argument("ref", help="reference mesh path")
+    p_sc.add_argument("--dir", default="parts", help="parent dir (default parts)")
+    p_sc.set_defaults(func=cmd_scaffold)
+
+    p_ver = sub.add_parser(
+        "verify", help="run a part's interfaces.py checks against its build"
+    )
+    p_ver.add_argument("name")
+    p_ver.set_defaults(func=cmd_verify)
 
     p_cav = sub.add_parser(
         "cavity", help="recover an internal cavity: fluid-domain STL + "

@@ -25,6 +25,8 @@ in `references/`.
 ## Stage 1 — census the facts
 
     cad holes <ref.stl>              # every hole: r, depth, steps, BLIND/THROUGH
+    cad holes <ref.stl> --patterns   # grouped: mirror pairs, rects, lines
+    cad views <ref.stl>              # annotated SVG sheets + auto cutaways
     python tools/profiles.py x 18.7  # section recipes: lines + arcs w/ radii
     python tools/sections.py z 35.32 -v   # loop survey at a station
 
@@ -66,13 +68,26 @@ trend, and topology.
 
 ## Stage 3 — model
 
-Human work, by design. Components with names and purposes; parameters
-that drive; construction order that mirrors function (hollow first, guts
-added, drills last). The probes only make this *informed* — they don't
-replace it.
+    cad scaffold <name> <ref.stl>
+
+emits the whole measured-facts layer as a new part package: Params from
+pattern groups, the HOLES table with a *working* generated `_holes()`, a
+`_body()` stub, `features.md` (one row per feature — the purpose /
+partner / confidence columns are deliberately TODO: writing them is the
+S3 work), `interfaces.py` prefilled with as-measured requirements, and
+`views/*.svg`.
+
+The construction itself is human work, by design. Components with names
+and purposes; parameters that drive; construction order that mirrors
+function (hollow first, guts added, drills last). A feature isn't done
+until its purpose is written in features.md and, where executable,
+enforced in interfaces.py.
 
 ## Stage 4 — verify functionally, not just dimensionally
 
+    cad verify <part>                 # run interfaces.py: HoleReq (exists,
+                                      # status, depth), ReachReq (tool/screw
+                                      # access), ClearReq (posed partner)
     cad holes <part> --vs <ref.stl>   # per-hole: status + depth mismatches
     cad diff <part>                   # signed deviation sites, attributed
     cad polyview <part> --diff        # red = added, blue = missing, live
@@ -94,12 +109,16 @@ Fix one cause at a time, re-run the probe that found it, and only then
 match (remix decisions) written down next to the code — the difference
 between a remix choice and a misread is documentation.
 
-## Known gaps (candidates for pass 3)
+## Known gaps (candidates for pass 4)
 
 - Curved-centerline station marching (current: single straight axis).
 - Census chaining can fragment a hole stack at big radius steps
   (counterbore cones read as separate holes in one mesh, merged in the
   other) — compare-mode noise to tune out.
 - Blend recovery is 2D (per-section arcs); no 3D fillet-surface fitting.
-- Interface verification against mating STLs (bolt-pattern + clearance
-  checks) — `diff`'s containment machinery is the substrate.
+- `ClearReq` poses are hand-declared — no automatic assembly-pose
+  solving from mating features.
+- Views: no hidden lines, no sub-assembly / exploded diagrams, holes
+  drawn only in views their axis faces.
+- Scaffold censuses X/Y/Z only; tilted-frame features (a fan normal)
+  need a manual `--axis` census pasted in.
