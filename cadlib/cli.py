@@ -135,8 +135,22 @@ def cmd_holes(args) -> int:
 
         print(patterns.describe(patterns.detect(found)))
         return 0
-    print(holes.report(found, as_python=not args.no_python))
-    print(f"{len(found)} holes found")
+    plain = [h for h in found if h.kind == "hole"]
+    bores = [h for h in found if h.kind == "bore"]
+    print(holes.report(plain, as_python=not args.no_python))
+    if bores:
+        from . import standards
+
+        print(f"== bores ==  ({len(bores)})")
+        for b in sorted(bores, key=lambda h: -h.bore_r):
+            cl = standards.classify_bore(b.bore_r)
+            tag = f"   ~ maybe {cl[0]}" if cl else ""
+            print(f"  {b.status:7s} r={b.bore_r:.2f}  axis {b.axis_name}  "
+                  f"t {b.t0:.2f} -> {b.t1:.2f}{tag}")
+    sl = holes.slot_census(mesh, axes)
+    if sl:
+        print(holes.report_slots(sl))
+    print(f"{len(plain)} holes, {len(bores)} bores, {len(sl)} slots")
     return 0
 
 
@@ -231,6 +245,28 @@ def test_builds_valid():
         pytest.skip("build() not implemented yet")
     testing.assert_valid_solid(obj)
 '''
+
+
+def cmd_decks(args) -> int:
+    from . import decks, holes
+
+    center = {"none": False, "xy": "xy", "xyz": True}[args.center]
+    mesh = holes.load_target(args.target, center=center)
+    axis = tuple(float(t) for t in args.axis.split(",")) if "," in args.axis \
+        else {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[args.axis.lower()]
+    print(decks.deck_report(mesh, axis))
+    return 0
+
+
+def cmd_drift(args) -> int:
+    from . import decks, holes
+
+    center = {"none": False, "xy": "xy", "xyz": True}[args.center]
+    mesh = holes.load_target(args.target, center=center)
+    axis = tuple(float(t) for t in args.axis.split(",")) if "," in args.axis \
+        else {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[args.axis.lower()]
+    print(decks.drift_report(mesh, axis, pitch=args.pitch))
+    return 0
 
 
 def cmd_profile(args) -> int:
@@ -426,6 +462,23 @@ def main(argv=None) -> int:
     p_sc.add_argument("ref", help="reference mesh path")
     p_sc.add_argument("--dir", default="parts", help="parent dir (default parts)")
     p_sc.set_defaults(func=cmd_scaffold)
+
+    p_dk = sub.add_parser(
+        "decks", help="planar deck levels by height: base/pad tops, roofs, floors"
+    )
+    p_dk.add_argument("target")
+    p_dk.add_argument("--axis", default="z", help="z | x | y | nx,ny,nz")
+    p_dk.add_argument("--center", default="xy", choices=["none", "xy", "xyz"])
+    p_dk.set_defaults(func=cmd_decks)
+
+    p_dr = sub.add_parser(
+        "drift", help="drafted faces: axis-aligned outline edges drifting across stations"
+    )
+    p_dr.add_argument("target")
+    p_dr.add_argument("--axis", default="z", help="z | x | y | nx,ny,nz")
+    p_dr.add_argument("--pitch", type=float, default=0.5, help="station spacing (mm)")
+    p_dr.add_argument("--center", default="xy", choices=["none", "xy", "xyz"])
+    p_dr.set_defaults(func=cmd_drift)
 
     p_prof = sub.add_parser(
         "profile", help="section recipe: lines+arcs of any mesh at a station, "

@@ -59,6 +59,7 @@ class Hole:
     segments: list = field(default_factory=list)  # dicts: kind, r0, r1, t0, t1
     status: str = "?"
     ends: dict = field(default_factory=dict)      # t -> {"air": bool, "next": float|None}
+    kind: str = "hole"                # "hole" | "bore" (large: pilots, pockets)
 
     @property
     def t0(self):
@@ -197,11 +198,15 @@ def _segment_radius(h: Hole, tol=0.045):
 
 
 def census(mesh, axes: dict | None = None, pitch=0.1, fit_tol=0.06,
-           r_max=6.5, min_pts=8) -> list[Hole]:
+           r_max=6.5, bore_max=28.0, min_pts=8) -> list[Hole]:
+    """Cylindrical census. Circles up to r_max are insert-class "holes";
+    r_max..bore_max are "bores" (motor pilots, bearing pockets, big
+    openings) — same chaining, reported as their own class so a O16 motor
+    bore can never again hide behind an insert-hole radius cap."""
     axes = axes or AXES_DEFAULT
     holes: list[Hole] = []
     for name, axis in axes.items():
-        a, circles = _collect_circles(mesh, axis, pitch, fit_tol, r_max, min_pts)
+        a, circles = _collect_circles(mesh, axis, pitch, fit_tol, bore_max, min_pts)
         runs = _chain_runs(a, circles, name, pitch)
         if not runs:
             continue
@@ -212,6 +217,8 @@ def census(mesh, axes: dict | None = None, pitch=0.1, fit_tol=0.06,
         runs = _merge_coaxial(runs, pitch, mesh=mesh)
         for h in runs:
             _segment_radius(h)
+            if h.bore_r > r_max:
+                h.kind = "bore"
         holes.extend(runs)
 
     if not holes:
@@ -353,4 +360,138 @@ def report(holes: list[Hole], as_python=True) -> str:
                     f'{h.t0:.2f}, {h.t1:.2f}, "{h.status}"),'
                 )
         lines.append("]")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# slot census — obround/roundrect windows the circle sweep can't see
+# ---------------------------------------------------------------------------
+
+@dataclass(eq=False)
+class Slot:
+    axis_name: str
+    axis: np.ndarray
+    perp: np.ndarray                  # foot of the slot's own axis
+    w: float = 0.0                    # in-section extents (u, v order)
+    h: float = 0.0
+    corner_r: float = 0.0
+    shape: str = "roundrect"
+    samples: list = field(default_factory=list)   # [t]
+    status: str = "?"
+    ends: dict = field(default_factory=dict)
+
+    @property
+    def t0(self):
+        return self.samples[0]
+
+    @property
+    def t1(self):
+        return self.samples[-1]
+
+    @property
+    def depth(self):
+        return self.t1 - self.t0
+
+    def point(self, t):
+        return self.perp + self.axis * t
+
+
+def slot_census(mesh, axes: dict | None = None, pitch=0.2, min_dim=1.0,
+                max_dim=25.0, min_pts=8) -> list[Slot]:
+    """Sweep for obround/roundrect loops and chain them like holes.
+
+    A slot is a non-circular closed loop with stable dims across stations
+    and air at its center. The mk3s vertical slot (2.5 x 6.5) — invisible
+    to the circle census — is the acceptance case."""
+    from .fitting import classify_loop
+
+    axes = axes or AXES_DEFAULT
+    out: list[Slot] = []
+    for name, axis in axes.items():
+        a = np.asarray(axis, dtype=float)
+        a /= np.linalg.norm(a)
+        tv = mesh.vertices @ a
+        heights = np.arange(0.0, tv.max() - tv.min(), pitch)
+        sections = mesh.section_multiplane(
+            plane_origin=a * tv.min(), plane_normal=a, heights=heights)
+        found = []
+        for sec in sections:
+            if sec is None:
+                continue
+            M = np.asarray(sec.metadata["to_3D"])
+            for loop in sec.discrete:
+                if len(loop) < min_pts + 1:
+                    continue
+                shape, prm = classify_loop(loop[:-1], circle_err=0.12)
+                if shape == "circle":
+                    continue
+                w, h = prm["w"], prm["h"]
+                if not (min_dim <= min(w, h) and max(w, h) <= max_dim):
+                    continue
+                c3 = (M @ np.array([prm["cx"], prm["cy"], 0.0, 1.0]))[:3]
+                t = float(c3 @ a)
+                found.append((t, shape, prm, c3 - t * a))
+        found.sort(key=lambda x: x[0])
+        # chain by foot position + stable dims
+        runs: list[Slot] = []
+        active: list[Slot] = []
+        for t, shape, prm, perp in found:
+            active = [s for s in active if t - s.t1 <= 2.5 * pitch]
+            hit = None
+            for s in active:
+                if (np.linalg.norm(s.perp - perp) < 0.4
+                        and abs(s.w - prm["w"]) < 0.4
+                        and abs(s.h - prm["h"]) < 0.4):
+                    hit = s
+                    break
+            if hit is None:
+                hit = Slot(axis_name=name, axis=a, perp=perp,
+                           w=prm["w"], h=prm["h"],
+                           corner_r=prm["corner_r"], shape=shape)
+                runs.append(hit)
+                active.append(hit)
+            hit.samples.append(t)
+        # a slot is a PRISM: its depth must be commensurate with its
+        # cross-section, or it's just a fragment of some larger carved
+        # feature's cross-cut (bores and channels shed these constantly)
+        runs = [s for s in runs
+                if len(s.samples) >= 3
+                and s.depth >= max(1.5, 0.3 * min(s.w, s.h))]
+        if not runs:
+            continue
+        # slots enclose air; drop solid-centered boss rings
+        mids = np.array([s.point((s.t0 + s.t1) / 2) for s in runs])
+        keep = mesh.contains(mids)
+        runs = [s for s, solid in zip(runs, keep) if not solid]
+        # blind vs through, like holes
+        delta = 0.2
+        if runs:
+            probes = []
+            for s in runs:
+                probes += [s.point(s.t0 - delta), s.point(s.t1 + delta)]
+            solid = mesh.contains(np.array(probes))
+            for i, s in enumerate(runs):
+                lo_s, hi_s = bool(solid[2 * i]), bool(solid[2 * i + 1])
+                s.ends = {"lo": {"air": not lo_s}, "hi": {"air": not hi_s}}
+                n_air = (not lo_s) + (not hi_s)
+                s.status = ("THROUGH", "BLIND", "INTERNAL")[2 - n_air]
+        out.extend(runs)
+    return out
+
+
+def report_slots(slots: list[Slot]) -> str:
+    if not slots:
+        return ""
+    lines = [f"== slots/windows ==  ({len(slots)})"]
+    for s in sorted(slots, key=lambda s: (s.axis_name, *s.perp)):
+        if s.axis_name in _UV:
+            ul, ui, vl, vi = _UV[s.axis_name]
+            pos = f"{ul}={s.perp[ui]:.2f} {vl}={s.perp[vi]:.2f}"
+        else:
+            pos = f"perp=({s.perp[0]:.2f},{s.perp[1]:.2f},{s.perp[2]:.2f})"
+        lines.append(
+            f"  {s.status:7s} {s.shape} {s.w:.2f} x {s.h:.2f} "
+            f"corner_r={s.corner_r:.2f}  {pos}  "
+            f"t {s.t0:.2f} -> {s.t1:.2f}  depth {s.depth:.2f}"
+        )
     return "\n".join(lines)

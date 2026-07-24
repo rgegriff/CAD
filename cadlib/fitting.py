@@ -153,6 +153,40 @@ def fit_polyline(p, tol=0.05, r_max=80.0):
     return segments
 
 
+def poly_area(p):
+    """Shoelace area of a closed polyline (first point != last is fine)."""
+    p = np.asarray(p, dtype=float)
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * abs(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+def classify_loop(pts, circle_err=0.3):
+    """(shape, params) for a closed section loop: "circle" {cx, cy, r, err}
+    or "obround"/"roundrect" {cx, cy, w, h, corner_r, area}.
+
+    The same brain used by cavity stations and the slot census: circles by
+    fit + w~h symmetry, else bbox + corner radius recovered from the area
+    deficit; an obround is a roundrect whose corners use the full half-width.
+    """
+    p = np.asarray(pts, dtype=float)
+    cx, cy, r, err = fit_circle(p)
+    (x0, y0), (x1, y1) = p.min(0), p.max(0)
+    w, h = x1 - x0, y1 - y0
+    area = poly_area(p)
+    sym = abs(w - h) < 0.05 * max(w, h)
+    if err < circle_err and sym:
+        return "circle", dict(cx=float(cx), cy=float(cy), r=float(r),
+                              err=float(err))
+    rc = float(np.sqrt(max((w * h - area) / (4 - np.pi), 0.0)))
+    full_corner = abs(rc - min(w, h) / 2) < 0.1 * min(w, h)
+    if sym and full_corner:
+        return "circle", dict(cx=float((x0 + x1) / 2), cy=float((y0 + y1) / 2),
+                              r=float((w + h) / 4), err=float(err))
+    shape = "obround" if abs(rc - min(w, h) / 2) < 0.15 * min(w, h) else "roundrect"
+    return shape, dict(cx=float((x0 + x1) / 2), cy=float((y0 + y1) / 2),
+                       w=float(w), h=float(h), corner_r=rc, area=float(area))
+
+
 def describe_segments(segments, fmt="{:.2f}"):
     """Human-readable one-liner per segment."""
     out = []

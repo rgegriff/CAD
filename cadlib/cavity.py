@@ -164,7 +164,7 @@ def stations(mesh, axis, step: float = 1.0, close_r: float = 1.5,
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
 
-    from .fitting import fit_circle
+    from .fitting import classify_loop
 
     a, u, v = _plane_basis(axis, up_hint)
     tv = mesh.vertices @ a
@@ -200,27 +200,13 @@ def stations(mesh, axis, step: float = 1.0, close_r: float = 1.5,
             parts.sort(key=lambda g: -g.area)
         region = Polygon(parts[0].exterior)          # exterior ring: islands gone
         pts = np.asarray(region.exterior.coords)[:-1]
-        cx, cy, r, err = fit_circle(pts)
-        x0, y0, x1, y1 = region.bounds
-        w, hgt = x1 - x0, y1 - y0
+        shape, prm = classify_loop(pts)              # shared loop brain
         st = dict(t=float(tv.min() + h), area=float(region.area),
-                  center=(float(cx), float(cy)), regions=len(parts))
-        # marching-cubes stairs put ~pitch/2 of noise on the contour, so the
-        # circle gate is w~h symmetry plus a loose fit error
-        if err < 0.3 and abs(w - hgt) < 0.05 * max(w, hgt):
-            st.update(shape="circle", r=float(r), err=float(err))
+                  center=(prm["cx"], prm["cy"]), regions=len(parts), shape=shape)
+        if shape == "circle":
+            st.update(r=prm["r"], err=prm["err"])
         else:
-            rc2 = (w * hgt - region.area) / (4 - np.pi)
-            rc = float(np.sqrt(max(rc2, 0.0)))
-            if abs(w - hgt) < 0.05 * max(w, hgt) and abs(rc - min(w, hgt) / 2) < 0.1 * min(w, hgt):
-                # a symmetric obround with full-radius corners is a circle the
-                # voxel-noisy fit missed
-                st.update(shape="circle", r=float((w + hgt) / 4), err=float(err))
-            else:
-                shape = "obround" if abs(rc - min(w, hgt) / 2) < 0.15 * min(w, hgt) \
-                    else "roundrect"
-                st.update(shape=shape, w=float(w), h=float(hgt), corner_r=rc,
-                          center=(float((x0 + x1) / 2), float((y0 + y1) / 2)))
+            st.update(w=prm["w"], h=prm["h"], corner_r=prm["corner_r"])
         prev_c = st["center"]
         out.append(st)
     # cap-grazing and tail slivers: drop end stations far smaller than the run

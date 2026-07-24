@@ -24,8 +24,13 @@ in `references/`.
 
 ## Stage 1 — census the facts
 
-    cad holes <ref.stl>              # every hole: r, depth, steps, BLIND/THROUGH
-    cad holes <ref.stl> --patterns   # grouped: mirror pairs, rects, lines
+    cad holes <ref.stl>              # holes + bores + slots: r/dims, depth,
+                                     # BLIND/THROUGH, standards claims
+    cad holes <ref.stl> --patterns   # grouped + "maybe M3 heat-set — 98%" and
+                                     # standard bolt patterns (NEMA, fans, Pi)
+    cad decks <ref.stl>              # planar deck levels: base/pad tops, roofs
+    cad drift <ref.stl>              # drafted faces: "edge drifts -1.0 mm/mm
+                                     # over z 0->4" IS a 45deg flank
     cad views <ref.stl>              # annotated SVG sheets + auto cutaways
     cad profile <ref.stl> z 5.5      # section recipe: lines + arcs w/ radii
     cad profile <ref.stl> z 5.5 --cq # paste-ready ("L"/"A") tables for _path(),
@@ -111,15 +116,19 @@ Fix one cause at a time, re-run the probe that found it, and only then
 match (remix decisions) written down next to the code — the difference
 between a remix choice and a misread is documentation.
 
-## Known gaps (candidates for pass 4)
+All claims ("maybe M3 heat-set insert — 85%") come from
+cadlib/standards.py — a curated hardware table (screws, inserts,
+bearings, motor/fan/SBC patterns) scored by a transparent
+residual+evidence formula. A claim is a reading-priority hint, never a
+conclusion; extend the tables with care and cite what you add.
+
+## Known gaps (candidates for pass 5)
 
 - Curved-centerline station marching (current: single straight axis).
-- Census r_max hides big bores (the O16 motor bore never reached the
-  scaffold) — wants a large-bore sweep reported separately from inserts.
-- Slots/obrounds are invisible to the circle census.
-- No deck detector (planar top/bottom face areas by z -> base/pad
-  heights) and no profile-drift probe (45deg flanks, underside lips) —
-  the two hardest manual steps of the mk3s rehearsal.
+- Slotted-open bores have no closed loop to census; their arcs are
+  claimed in `cad profile` output instead.
+- Drift probe is axis-aligned-only; diagonal drafted edges invisible.
+- Standards tables are small and printer-centric — grow them.
 - Blend recovery is 2D (per-section arcs); no 3D fillet-surface fitting.
 - `ClearReq` poses are hand-declared — no automatic assembly-pose
   solving from mating features.

@@ -116,6 +116,17 @@ def run(target: str, axis: str, station: float, cq_out: bool = False,
         name = f"LOOP{idx}"
         lines.append(f"\n# {name}: area {a:.0f} mm2, {len(p)} pts -> "
                      f"{len(segs) - n_arc} lines + {n_arc} arcs — {preflight(segs)}")
+        # slotted-open bores never close a loop for the census, but their
+        # arcs are right here — claim them
+        from . import standards
+
+        for s_ in segs:
+            if s_[0] == "arc" and s_[5] >= 3.0 and abs(s_[6]) >= 60:
+                for c in standards.classify_bore(s_[5]):
+                    if c.confidence >= 0.4:
+                        lines.append(f"#   arc r={s_[5]:.2f} about "
+                                     f"({s_[4][0]:.2f}, {s_[4][1]:.2f}) "
+                                     f"~ maybe {c}")
         if cq_out:
             lines.append(format_cq(segs, name))
         else:

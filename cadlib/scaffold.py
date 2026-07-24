@@ -51,6 +51,11 @@ HOLES = [
 {holes_rows}
 ]
 
+# (axis, u, v, w, h, corner_r, t0, t1, status) — slot/window census
+SLOTS = [
+{slot_rows}
+]
+
 _AXES = {{"X": cq.Vector(1, 0, 0), "Y": cq.Vector(0, 1, 0), "Z": cq.Vector(0, 0, 1)}}
 _UV = {{"X": ((0, 1, 0), (0, 0, 1)), "Y": ((1, 0, 0), (0, 0, 1)), "Z": ((1, 0, 0), (0, 1, 0))}}
 
@@ -62,7 +67,7 @@ class Params:
 
 
 def _holes(p: Params) -> list[cq.Solid]:
-    """Every censused hole as a cutting cylinder. Generated, working."""
+    """Every censused hole/bore as a cutting cylinder. Generated, working."""
     cuts = []
     for axis, u, v, r, t0, t1, _status in HOLES:
         a = _AXES[axis]
@@ -70,6 +75,24 @@ def _holes(p: Params) -> list[cq.Solid]:
         base = cq.Vector(ux * u + vx * v, uy * u + vy * v, uz * u + vz * v)
         cuts.append(cq.Solid.makeCylinder(
             r, (t1 - t0) + 0.6, base + a * (t0 - 0.3), a))
+    return cuts
+
+
+def _slots(p: Params) -> list[cq.Solid]:
+    """Every censused slot/window as an obround prism. Generated, working."""
+    cuts = []
+    for axis, u, v, w, h, rc, t0, t1, _status in SLOTS:
+        a = _AXES[axis]
+        (ux, uy, uz), (vx, vy, vz) = _UV[axis]
+        base = cq.Vector(ux * u + vx * v, uy * u + vy * v, uz * u + vz * v)
+        plane = cq.Plane(origin=base + a * (t0 - 0.3),
+                         xDir=cq.Vector(ux, uy, uz), normal=a)
+        wp = cq.Workplane(plane)
+        if rc > 0.05:
+            wp = wp.rect(w - 2 * rc, h - 2 * rc).offset2D(rc)
+        else:
+            wp = wp.rect(w, h)
+        cuts.append(wp.extrude((t1 - t0) + 0.6).val())
     return cuts
 
 
@@ -86,7 +109,7 @@ def _body(p: Params) -> cq.Workplane:
 def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()
     solid = _body(p)
-    for cut in _holes(p):
+    for cut in _holes(p) + _slots(p):
         solid = solid.cut(cut)
     return solid
 
@@ -177,13 +200,21 @@ def emit(name: str, ref: str, root: str | Path = "parts",
         axes[f"AUX{i + 1}"] = nv
     census = H.census(mesh, axes)
     groups = patterns.detect(census)
+    slots = H.slot_census(mesh, axes)
+    from . import decks, standards
+
+    pattern_claims = standards.match_patterns(census)
+    probes = (decks.deck_report(mesh) + "\n\n"
+              + decks.drift_report(mesh))
 
     pkg = Path(root) / name
     if pkg.exists():
         raise FileExistsError(f"{pkg} already exists")
     pkg.mkdir(parents=True)
     try:
-        return _emit_into(pkg, name, ref, census, groups, mesh, aux)
+        return _emit_into(pkg, name, ref, census, groups, mesh, aux,
+                          slots=slots, pattern_claims=pattern_claims,
+                          probes=probes)
     except BaseException:
         import shutil
 
@@ -191,22 +222,42 @@ def emit(name: str, ref: str, root: str | Path = "parts",
         raise
 
 
-def _emit_into(pkg: Path, name, ref, census, groups, mesh, aux=()) -> list[Path]:
-    from . import views
+def _emit_into(pkg: Path, name, ref, census, groups, mesh, aux=(),
+               slots=(), pattern_claims=(), probes="") -> list[Path]:
+    import numpy as np
+
+    from . import standards, views
 
     written = []
 
-    holes_rows, param_rows, feat_rows, check_rows = [], [], [], []
+    # map hole -> best standard-pattern claim, for the partner column
+    in_pattern = {}
+    for c in pattern_claims:
+        for h in c.holes:
+            in_pattern.setdefault(id(h), c)
+
+    holes_rows, param_rows, feat_rows, check_rows, slot_rows = [], [], [], [], []
     for gi, g in enumerate(groups):
         h0 = g.holes[0]
         xyz = h0.axis_name in ("X", "Y", "Z")
+        kind = getattr(h0, "kind", "hole")
         pname = f"g{gi}_{h0.axis_name.lower() if xyz else 'aux'}_{h0.status.lower()}"
+        if kind == "bore":
+            pname = f"g{gi}_bore"
         uvs = ", ".join(f"({u:.3f}, {v:.3f})" for u, v in map(_hole_uvw, g.holes))
         param_rows.append(f"    {pname}_r: float = {g.r:.2f}"
                           f"   # {len(g.holes)}x {g.kind} {g.note}".rstrip())
+        cl = (standards.classify_bore(g.r) if kind == "bore" else
+              standards.classify_hole(
+                  g.r, h0.status, float(np.median([x.depth for x in g.holes]))))
+        purpose = f"maybe: {cl[0]}" if cl and cl[0].confidence >= 0.35 else "TODO"
+        pc = in_pattern.get(id(h0))
+        partner = f"{pc.label}? ({pc.confidence * 100:.0f}%)" if pc else "TODO"
+        confid = (f"suggested ({cl[0].confidence * 100:.0f}%)"
+                  if cl and cl[0].confidence >= 0.35 else "measured")
         feat_rows.append(
             f"| {pname} | {len(g.holes)}x r={g.r:.2f} axis {h0.axis_name}, "
-            f"{g.kind} at {uvs} | {h0.status} | TODO | TODO | measured |"
+            f"{g.kind} at {uvs} | {h0.status} | {purpose} | {partner} | {confid} |"
         )
         for h in g.holes:
             u, v = _hole_uvw(h)
@@ -230,6 +281,19 @@ def _emit_into(pkg: Path, name, ref, census, groups, mesh, aux=()) -> list[Path]
                 f'status="{h.status}", min_depth={max(h.depth - 0.5, 0):.1f}, '
                 f'label="{pname}"),'
             )
+    for si, sl in enumerate(slots):
+        if sl.axis_name not in ("X", "Y", "Z"):
+            continue
+        u, v = _hole_uvw(sl)
+        slot_rows.append(
+            f'    ("{sl.axis_name}", {u:.3f}, {v:.3f}, {sl.w:.2f}, {sl.h:.2f}, '
+            f'{sl.corner_r:.2f}, {sl.t0:.2f}, {sl.t1:.2f}, "{sl.status}"),  # slot{si}'
+        )
+        feat_rows.append(
+            f"| slot{si} | {sl.shape} {sl.w:.2f}x{sl.h:.2f} corner_r="
+            f"{sl.corner_r:.2f} axis {sl.axis_name} at ({u:.2f}, {v:.2f}), "
+            f"t {sl.t0:.2f}..{sl.t1:.2f} | {sl.status} | TODO | TODO | measured |"
+        )
     if not param_rows:
         param_rows = ["    pass"]
 
@@ -240,13 +304,20 @@ def _emit_into(pkg: Path, name, ref, census, groups, mesh, aux=()) -> list[Path]
     (pkg / "__init__.py").write_text(_INIT.format(
         name=name, ref=ref, n_holes=len(census), n_groups=len(groups),
         holes_rows="\n".join(holes_rows), param_rows="\n".join(param_rows),
-        bbox=bbox,
+        slot_rows="\n".join(slot_rows), bbox=bbox,
     ))
     sheet_paths = views.make_views(mesh, groups, name, pkg / "views", aux=aux)
     cuts = [p for p in sheet_paths if p.stem.startswith("cut_")]
     cut_links = "".join(f" · [{p.stem}](views/{p.name})" for p in cuts)
-    (pkg / "features.md").write_text(_FEATURES.format(
-        name=name, ref=ref, rows="\n".join(feat_rows), cut_links=cut_links))
+    claims_txt = ""
+    if pattern_claims:
+        claims_txt = ("\n## Standard-pattern claims\n\n"
+                      + "\n".join(f"- {c}" for c in pattern_claims) + "\n")
+    (pkg / "features.md").write_text(
+        _FEATURES.format(name=name, ref=ref, rows="\n".join(feat_rows),
+                         cut_links=cut_links)
+        + claims_txt
+        + "\n## Probe reports\n\n```\n" + probes + "\n```\n")
     (pkg / "interfaces.py").write_text(_INTERFACES.format(
         name=name, rows="\n".join(check_rows)))
     (pkg / f"test_{name}.py").write_text(_TEST.format(name=name))

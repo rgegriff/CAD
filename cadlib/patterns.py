@@ -114,14 +114,25 @@ def detect(holes: list[Hole]) -> list[Group]:
     return groups
 
 
-def describe(groups: list[Group]) -> str:
+def describe(groups: list[Group], claims: bool = True) -> str:
+    from . import standards
+
     lines = []
     for g in groups:
         h = g.holes[0]
         uv = ", ".join(f"({_uv(x)[0]:.2f},{_uv(x)[1]:.2f})" for x in g.holes[:4])
         note = f"  [{g.note}]" if g.note else ""
-        lines.append(
-            f"{len(g.holes)}x r={g.r:.2f} {h.status:7s} axis {h.axis_name} "
-            f"{g.kind:11s} {uv}{note}"
-        )
+        line = (f"{len(g.holes)}x r={g.r:.2f} {h.status:7s} axis {h.axis_name} "
+                f"{g.kind:11s} {uv}{note}")
+        if claims:
+            cl = standards.classify_hole(
+                g.r, h.status, float(np.median([x.depth for x in g.holes])))
+            if cl and cl[0].confidence >= 0.35:
+                line += f"   ~ maybe {cl[0]}"
+        lines.append(line)
+    if claims:
+        pcs = standards.match_patterns([h for g in groups for h in g.holes])
+        if pcs:
+            lines.append("\nstandard patterns:")
+            lines += [f"  {c}" for c in pcs]
     return "\n".join(lines)
