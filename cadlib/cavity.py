@@ -156,15 +156,11 @@ def _plane_basis(axis, up_hint=(0, 0, 1.0)):
     return a, u, v
 
 
-def stations(mesh, axis, step: float = 1.0, close_r: float = 1.5,
-             up_hint=(0, 0, 1.0)) -> list[dict]:
-    """March sections along `axis`; per station recover the pre-guts hollow
-    (shapely closing seals gut notches, the exterior ring drops islands)
-    and fit it. Station dicts: t, area, shape, params, center=(u, v)."""
-    from shapely.geometry import Polygon
+def _march(mesh, axis, step, close_r, up_hint):
+    """Yield (t, merged_open, filled_region) per station: the raw cavity
+    cross-section and the closed pre-guts hollow it lives in."""
+    from shapely.geometry import Point, Polygon
     from shapely.ops import unary_union
-
-    from .fitting import classify_loop
 
     a, u, v = _plane_basis(axis, up_hint)
     tv = mesh.vertices @ a
@@ -172,7 +168,6 @@ def stations(mesh, axis, step: float = 1.0, close_r: float = 1.5,
     secs = mesh.section_multiplane(
         plane_origin=a * tv.min(), plane_normal=a, heights=heights
     )
-    out = []
     prev_c = None
     for h, sec in zip(heights, secs):
         if sec is None:
@@ -190,24 +185,33 @@ def stations(mesh, axis, step: float = 1.0, close_r: float = 1.5,
         closed = merged.buffer(close_r).buffer(-close_r)
         if closed.is_empty:
             continue
-        # track the region the previous station flowed through
         parts = list(closed.geoms) if hasattr(closed, "geoms") else [closed]
         if prev_c is not None:
-            from shapely.geometry import Point
-
             parts.sort(key=lambda g: g.distance(Point(*prev_c)))
         else:
             parts.sort(key=lambda g: -g.area)
         region = Polygon(parts[0].exterior)          # exterior ring: islands gone
+        prev_c = (region.centroid.x, region.centroid.y)
+        yield float(tv.min() + h), merged, region, len(parts)
+
+
+def stations(mesh, axis, step: float = 1.0, close_r: float = 1.5,
+             up_hint=(0, 0, 1.0)) -> list[dict]:
+    """March sections along `axis`; per station recover the pre-guts hollow
+    (shapely closing seals gut notches, the exterior ring drops islands)
+    and fit it. Station dicts: t, area, shape, params, center=(u, v)."""
+    from .fitting import classify_loop
+
+    out = []
+    for t, _merged, region, nparts in _march(mesh, axis, step, close_r, up_hint):
         pts = np.asarray(region.exterior.coords)[:-1]
         shape, prm = classify_loop(pts)              # shared loop brain
-        st = dict(t=float(tv.min() + h), area=float(region.area),
-                  center=(prm["cx"], prm["cy"]), regions=len(parts), shape=shape)
+        st = dict(t=t, area=float(region.area),
+                  center=(prm["cx"], prm["cy"]), regions=nparts, shape=shape)
         if shape == "circle":
             st.update(r=prm["r"], err=prm["err"])
         else:
             st.update(w=prm["w"], h=prm["h"], corner_r=prm["corner_r"])
-        prev_c = st["center"]
         out.append(st)
     # cap-grazing and tail slivers: drop end stations far smaller than the run
     if out:
@@ -262,7 +266,7 @@ def report_stations(sts: list[dict]) -> str:
 # ---------------------------------------------------------------------------
 
 def run(target: str, seed, axis, caps=(), pitch=0.2, r_min=1.2, close_r=1.5,
-        step=1.0, center="xy", out=None) -> str:
+        step=1.0, center="xy", out=None, guts=False) -> str:
     from pathlib import Path
 
     from .holes import load_target
@@ -283,4 +287,103 @@ def run(target: str, seed, axis, caps=(), pitch=0.2, r_min=1.2, close_r=1.5,
     head = (f"cavity: {vol:.0f} mm3, {len(cm.faces)} faces -> {out}\n"
             f"stations along ({axis[0]:.3f},{axis[1]:.3f},{axis[2]:.3f}), "
             f"guts closed at r={close_r}\n")
-    return head + report_stations(sts)
+    text = head + report_stations(sts)
+    if guts:
+        text += "\n\n" + report_guts(guts_tracks(cm, axis, step=step, close_r=close_r))
+    return text
+
+
+# ---------------------------------------------------------------------------
+# guts stage — the solids INSIDE the hollow (George's grammar: cores,
+# vanes, bars are subtracted primitives; per station they are exactly
+# filled_region − open_cavity)
+# ---------------------------------------------------------------------------
+
+def guts_tracks(mesh, axis, step: float = 1.0, close_r: float = 1.5,
+                up_hint=(0, 0, 1.0), min_area=2.0):
+    """Chain per-station gut cross-sections into tracks and classify them.
+
+    Returns [{kind, stations: [(t, shape, prm)], ...}] where kind is a
+    guess from the track's cross-sections: "core" (round, near-axis),
+    "vane" (thin + wide), "bar", or "island"."""
+    from .fitting import classify_loop
+
+    raw = []
+    for t, merged, region, _n in _march(mesh, axis, step, close_r, up_hint):
+        solid = region.difference(merged)
+        for g in getattr(solid, "geoms", [solid]):
+            if g.geom_type != "Polygon" or g.area < min_area:
+                continue
+            if g.buffer(-0.35).is_empty:      # closing slivers along the wall
+                continue
+            # a gut cross-section is usually a CONNECTED complex (core +
+            # bars + vane all touch). Decompose by thickness: erode 1.5 —
+            # cores survive, thin webs vanish — then split the remainder.
+            pieces = []
+            thick = g.buffer(-1.5)
+            cores = [c.buffer(1.55).intersection(g)
+                     for c in getattr(thick, "geoms", [thick])
+                     if not c.is_empty and c.area > 1.0]
+            web = g
+            for c in cores:
+                web = web.difference(c)
+                for cc in getattr(c, "geoms", [c]):
+                    if cc.geom_type == "Polygon" and cc.area > min_area:
+                        pieces.append(cc)
+            for wpc in getattr(web, "geoms", [web]):
+                if wpc.geom_type == "Polygon" and wpc.area > min_area:
+                    pieces.append(wpc)
+            for pc in pieces:
+                shape, prm = classify_loop(np.asarray(pc.exterior.coords)[:-1])
+                raw.append((t, shape, prm))
+    raw.sort(key=lambda x: x[0])
+    tracks: list[dict] = []
+    active: list[dict] = []
+    for t, shape, prm in raw:
+        c = np.array([prm["cx"], prm["cy"]])
+        active = [tr for tr in active if t - tr["stations"][-1][0] <= 2.5 * step]
+        hit = None
+        for tr in active:
+            lc = np.array([tr["stations"][-1][2]["cx"], tr["stations"][-1][2]["cy"]])
+            if np.linalg.norm(c - lc) < 3.0:
+                hit = tr
+                break
+        if hit is None:
+            hit = dict(stations=[])
+            tracks.append(hit)
+            active.append(hit)
+        hit["stations"].append((t, shape, prm))
+    tracks = [tr for tr in tracks if len(tr["stations"]) >= 3]
+    for tr in tracks:
+        shapes = [s for _, s, _ in tr["stations"]]
+        dims = [(p.get("w", 2 * p.get("r", 0)), p.get("h", 2 * p.get("r", 0)))
+                for _, _, p in tr["stations"]]
+        mn = float(np.median([min(d) for d in dims]))
+        mx = float(np.median([max(d) for d in dims]))
+        if shapes.count("circle") > len(shapes) / 2:
+            tr["kind"] = "core"
+        elif mn <= 3.0 and mx / max(mn, 0.1) >= 4:
+            tr["kind"] = "vane"
+        elif mn <= 4.0:
+            tr["kind"] = "bar"
+        else:
+            tr["kind"] = "island"
+    return tracks
+
+
+def report_guts(tracks) -> str:
+    lines = [f"guts: {len(tracks)} tracks"]
+    for i, tr in enumerate(tracks):
+        st = tr["stations"]
+        lines.append(f"\n# GUT{i} kind={tr['kind']}  t {st[0][0]:.2f} -> "
+                     f"{st[-1][0]:.2f} ({len(st)} stations)")
+        lines.append(f"GUT{i} = [")
+        for t, shape, p in st:
+            if shape == "circle":
+                lines.append(f'    ({t:.2f}, "circle", {p["r"]:.2f}, '
+                             f'{p["cx"]:.2f}, {p["cy"]:.2f}),')
+            else:
+                lines.append(f'    ({t:.2f}, "{shape}", {p["w"]:.2f}, {p["h"]:.2f}, '
+                             f'{p["corner_r"]:.2f}, {p["cx"]:.2f}, {p["cy"]:.2f}),')
+        lines.append("]")
+    return "\n".join(lines)
