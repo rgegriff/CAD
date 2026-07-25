@@ -152,7 +152,6 @@ def _slots(p: Params) -> list[cq.Solid]:
 # taken from the existing herome_gen7_base_replica.
 # ---------------------------------------------------------------------------
 
-import math
 
 # Fan frame from the scaffold's aux detection: plate normal 20 deg off Y,
 # face deck at t=32.85 (cad decks --axis), bore centered (0, 35.7) in-plane.
