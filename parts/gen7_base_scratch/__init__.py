@@ -269,6 +269,23 @@ def _windows_and_slot(p: Params):
     return cuts
 
 
+def _top_counterbores(p: Params):
+    """The top screw wells (census segments of the z-stack at (±15, -3.93)):
+    the generated _holes() flattens the stack to its dominant bore r2.06 —
+    these add the counterbore steps back: r2.85 from the z=61.34 ledge,
+    opening to r3.07 at the face. Mating-critical: the screw heads and the
+    top-face profile live here."""
+    cuts = []
+    for sx in (1, -1):
+        base = cq.Vector(sx * 15.0, -3.93, 61.34)
+        cuts.append(cq.Solid.makeCylinder(2.85, 1.3, base, cq.Vector(0, 0, 1)))
+        cuts.append(cq.Solid.makeCone(2.85, 3.07, 0.9,
+                                      base + cq.Vector(0, 0, 1.3), cq.Vector(0, 0, 1)))
+        cuts.append(cq.Solid.makeCylinder(3.07, 1.5,
+                                          base + cq.Vector(0, 0, 2.2), cq.Vector(0, 0, 1)))
+    return cuts
+
+
 def _aux_drills(p: Params):
     """Fan-corner inserts, drilled along the plate normal."""
     cuts = []
@@ -284,7 +301,7 @@ def _body(p: Params) -> cq.Workplane:
     solid = solid.union(_prism_yz(WING, -20, -20.82))
     solid = solid.cut(_chamber(p))
     solid = solid.cut(_arch(p))
-    for cut in _windows_and_slot(p) + _aux_drills(p):
+    for cut in _windows_and_slot(p) + _aux_drills(p) + _top_counterbores(p):
         solid = solid.cut(cut)
     return solid
 

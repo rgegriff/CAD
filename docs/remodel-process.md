@@ -129,6 +129,9 @@ conclusion; extend the tables with care and cite what you add.
   claimed in `cad profile` output instead.
 - Drift probe is axis-aligned-only; diagonal drafted edges invisible.
 - Standards tables are small and printer-centric — grow them.
+- Scaffold flattens counterbore STACKS to their dominant bore: the
+  census segments carry the full profile (bore/ledge/cone/counterbore)
+  but generated _holes() cuts one cylinder — emit the stack.
 - Blend recovery is 2D (per-section arcs); no 3D fillet-surface fitting.
 - `ClearReq` poses are hand-declared — no automatic assembly-pose
   solving from mating features.
