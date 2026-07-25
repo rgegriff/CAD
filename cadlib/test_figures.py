@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from cadlib.figures import Figure, bow, const, declare, emit, knots, parameterize, ramp
+from cadlib.figures import (Figure, bow, build_chain, const, declare, emit,
+                            fold_mirrors, knots, parameterize, ramp)
 
 
 def test_declare_cone_builds_frustum_volume():
@@ -79,6 +80,54 @@ def test_circle_row_in_roundrect_track_still_lofts():
     rc = fig.curves["corner_r"]
     assert rc.value(1.0) == pytest.approx(10.5, abs=0.5)
     assert fig.build().Volume() > 100
+
+
+def test_build_chain_lofts_circle_into_roundrect_seamlessly():
+    # a duct: circular bell chained into a rectangular outlet — one loft,
+    # no kissing-face union seam
+    bell = declare("cone", section="circle", t=(0.0, 10.0), r=ramp(12.0, 8.0))
+    outlet = declare("wedge", section="roundrect", t=(10.0, 20.0),
+                     w=ramp(16.0, 16.0), h=ramp(16.0, 6.0),
+                     corner_r=ramp(8.0, 3.0))
+    solid = build_chain([bell, outlet])
+    bb = solid.BoundingBox()
+    assert bb.zlen == pytest.approx(20.0, abs=0.1)
+    cone_v = np.pi / 3 * 10 * (144 + 96 + 64)
+    assert solid.Volume() > cone_v          # the outlet adds real volume
+    assert len(solid.Solids()) == 1
+
+
+def test_mirror_negates_cu_only():
+    fig = declare("vane", section="roundrect", t=(0.0, 10.0),
+                  w=ramp(6.0, 2.0), h=const(2.0), corner_r=const(0.8),
+                  cu=[bow((0, -13.6), (5, -10.5), (10, -6.6))],
+                  cv=ramp(35.8, 34.8))
+    m = fig.mirror("u")
+    for t in (0.0, 3.3, 10.0):
+        assert m.curves["cu"].value(t) == pytest.approx(
+            -fig.curves["cu"].value(t), abs=1e-6)
+        for col in ("w", "h", "corner_r", "cv"):
+            assert m.curves[col].value(t) == pytest.approx(
+                fig.curves[col].value(t), abs=1e-6)
+    assert m.build().Volume() == pytest.approx(fig.build().Volume(), rel=0.01)
+
+
+def test_fold_mirrors_pairs_and_averages():
+    ts = np.linspace(0, 10, 11)
+    left = [dict(t=t, w=6.0 - 0.3 * t, h=2.0, corner_r=0.8,
+                 cu=-13.0 + 0.6 * t, cv=35.0) for t in ts]
+    right = [dict(t=t, w=6.1 - 0.3 * t, h=2.05, corner_r=0.8,
+                  cu=13.1 - 0.6 * t, cv=35.05) for t in ts]
+    lone = [dict(t=t, w=4.0, h=5.0, corner_r=1.5, cu=0.0, cv=22.0 + 0.4 * t)
+            for t in ts]
+    figs = [parameterize(x) for x in (left, right, lone)]
+    folded = fold_mirrors(figs, tol=0.3)
+    assert [f["mirror_of"] for f in folded] == [None, 0, None]
+    master = folded[0]["figure"]
+    # the master averages the pair: w starts midway between 6.0 and 6.1
+    assert master.curves["w"].value(0) == pytest.approx(6.05, abs=0.05)
+    assert master.curves["cu"].value(0) == pytest.approx(-13.05, abs=0.05)
+    assert folded[2]["figure"] is figs[2]
 
 
 def test_parameterized_table_builds_like_the_table():

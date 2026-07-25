@@ -108,38 +108,16 @@ class Figure:
         stations march along -N while cv stays on +V), so v is never
         derived from n x u. Section wires lie in the (u, v) plane.
         """
-        import cadquery as cq
+        return _loft_rows(self.sample(sections), self.section,
+                          origin, u, v, n, ruled, label=self.family)
 
-        U, V, N, O = (x if isinstance(x, cq.Vector) else cq.Vector(*x)
-                      for x in (u, v, n, origin))
-        normal = U.cross(V)
-        rows = self.sample(sections)
-        # loft sections must stay edge-compatible: round every corner or
-        # none, decided once for the whole figure
-        rounded = any((r.get("corner_r") or 0.0) > 0.02 for r in rows)
-        wires = []
-        for row in rows:
-            center = (O + U * (row.get("cu") or 0.0)
-                      + V * (row.get("cv") or 0.0) + N * row["t"])
-            if self.section == "circle":
-                r = row.get("r") or 0.0
-                if r < 0.05:
-                    continue
-                wires.append(cq.Wire.makeCircle(r, center, normal))
-            else:
-                w, h = row.get("w") or 0.0, row.get("h") or 0.0
-                if w < 0.1 or h < 0.1:
-                    continue
-                rc = max(0.0, min(row.get("corner_r") or 0.0,
-                                  min(w, h) / 2 - 0.05))
-                if rounded:
-                    rc = max(rc, 0.03)
-                plane = cq.Plane(origin=center, xDir=U, normal=normal)
-                wp = cq.Workplane(plane).rect(w - 2 * rc, h - 2 * rc)
-                wires.append(wp.offset2D(rc).val() if rounded else wp.val())
-        if len(wires) < 2:
-            raise ValueError(f"{self.family}: fewer than two buildable stations")
-        return cq.Solid.makeLoft(wires, ruled)
+    def mirror(self, axis="u"):
+        """The figure reflected across the frame's u=0 (or v=0) plane."""
+        col = {"u": "cu", "v": "cv"}[axis]
+        curves = dict(self.curves)
+        curves[col] = _negate_curve(curves[col])
+        return Figure(family=self.family, section=self.section, curves=curves,
+                      t_span=self.t_span, n_stations=self.n_stations)
 
     def describe(self):
         lines = [f"{self.family} ({self.section} sections, "
@@ -148,6 +126,137 @@ class Figure:
                  f"{sum(len(c.segments) for c in self.curves.values())} curve segs)"]
         lines += ["  " + c.brief() for c in self.curves.values()]
         return "\n".join(lines)
+
+
+def _loft_rows(rows, section, origin, u, v, n, ruled, label="figure"):
+    import cadquery as cq
+
+    U, V, N, O = (x if isinstance(x, cq.Vector) else cq.Vector(*x)
+                  for x in (u, v, n, origin))
+    normal = U.cross(V)
+    # loft sections must stay edge-compatible: round every corner or
+    # none, decided once for the whole run of rows
+    rounded = any((r.get("corner_r") or 0.0) > 0.02 for r in rows)
+    wires = []
+    for row in rows:
+        center = (O + U * (row.get("cu") or 0.0)
+                  + V * (row.get("cv") or 0.0) + N * row["t"])
+        if section == "circle":
+            r = row.get("r") or 0.0
+            if r < 0.05:
+                continue
+            wires.append(cq.Wire.makeCircle(r, center, normal))
+        else:
+            w, h = row.get("w") or 0.0, row.get("h") or 0.0
+            if w < 0.1 or h < 0.1:
+                continue
+            rc = max(0.0, min(row.get("corner_r") or 0.0,
+                              min(w, h) / 2 - 0.05))
+            if rounded:
+                rc = max(rc, 0.03)
+            plane = cq.Plane(origin=center, xDir=U, normal=normal)
+            wp = cq.Workplane(plane).rect(w - 2 * rc, h - 2 * rc)
+            wires.append(wp.offset2D(rc).val() if rounded else wp.val())
+    if len(wires) < 2:
+        raise ValueError(f"{label}: fewer than two buildable stations")
+    return cq.Solid.makeLoft(wires, ruled)
+
+
+def build_chain(figs, origin=(0, 0, 0), u=(1, 0, 0), v=(0, 1, 0),
+                n=(0, 0, 1), ruled=True):
+    """ONE loft through several figures abutting along t (a duct: bell
+    -> outlet ramp).
+
+    Circle sections promote to roundrect rows (w=h=2r, corner_r=r) so
+    every wire stays edge-compatible, and duplicate stations at the
+    joins collapse. Separately-built lofts that merely kiss at a joint
+    leave OCCT boolean junk when unioned (a non-watertight export was
+    how this surfaced) — a single loft has no seam at all.
+    """
+    rows = []
+    for fig in figs:
+        for row in fig.sample():
+            if fig.section == "circle":
+                r = row.get("r") or 0.0
+                row = dict(row, w=2 * r, h=2 * r, corner_r=r)
+            if rows and abs(row["t"] - rows[-1]["t"]) < 1e-6:
+                continue
+            rows.append(row)
+    return _loft_rows(rows, "roundrect", origin, u, v, n, ruled,
+                      label="chain(%s)" % "+".join(f.family for f in figs))
+
+
+def _negate_curve(c: Curve) -> Curve:
+    segs = []
+    for s in c.segments:
+        if s[0] == "line":
+            segs.append(("line", (s[1][0], -s[1][1]), (s[2][0], -s[2][1])))
+        else:
+            segs.append(("arc", (s[1][0], -s[1][1]), (s[2][0], -s[2][1]),
+                         (s[3][0], -s[3][1]), (s[4][0], -s[4][1]), s[5],
+                         -s[6] if len(s) > 6 else 0.0))
+    return Curve(c.name, segs, c.residual, c.span)
+
+
+def fold_mirrors(figs, tol=0.3, n=21):
+    """Symmetry folding: find u-mirror pairs among figures.
+
+    Returns one entry per input figure, in order:
+        {"figure": Figure, "mirror_of": None}         — a single (unchanged)
+        {"figure": master, "mirror_of": None, "dev"}  — a pair's master,
+            refit from the two tracks' AVERAGED samples (the mirror
+            constraint improves both arms)
+        {"figure": master.mirror("u"), "mirror_of": i} — the folded twin
+    Pairs must share section and span, agree within tol (cu negated),
+    and actually live off-axis — two cu≈0 tracks are duplicates, not
+    mirrors.
+    """
+    out = [{"figure": f, "mirror_of": None} for f in figs]
+    used = set()
+    for i in range(len(figs)):
+        if i in used:
+            continue
+        for j in range(i + 1, len(figs)):
+            if j in used:
+                continue
+            a, b = figs[i], figs[j]
+            if (a.section != b.section
+                    or abs(a.t_span[0] - b.t_span[0]) > 1.0
+                    or abs(a.t_span[1] - b.t_span[1]) > 1.0):
+                continue
+            t0 = max(a.t_span[0], b.t_span[0])
+            t1 = min(a.t_span[1], b.t_span[1])
+            if t1 <= t0:
+                continue
+            ts = np.linspace(t0, t1, n)
+            cols = sorted(set(a.curves) & set(b.curves))
+            devs = {}
+            for col in cols:
+                av = np.array([a.curves[col].value(t) for t in ts])
+                bv = np.array([b.curves[col].value(t) for t in ts])
+                if col == "cu":
+                    bv = -bv
+                devs[col] = float(np.mean(np.abs(av - bv)))
+            if max(devs.values()) > tol:
+                continue
+            off_axis = np.mean([abs(a.curves["cu"].value(t)) for t in ts])
+            if off_axis < 2 * tol:
+                continue
+            rows = []
+            for t in ts:
+                row = {"t": float(t)}
+                for col in cols:
+                    av = a.curves[col].value(t)
+                    bv = b.curves[col].value(t)
+                    row[col] = (av - bv) / 2 if col == "cu" else (av + bv) / 2
+                rows.append(row)
+            master = parameterize(rows)
+            master.n_stations = max(a.n_stations, b.n_stations)
+            out[i] = {"figure": master, "mirror_of": None, "dev": devs}
+            out[j] = {"figure": master.mirror("u"), "mirror_of": i}
+            used.update((i, j))
+            break
+    return out
 
 
 def const(v):

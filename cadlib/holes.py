@@ -31,7 +31,15 @@ def heal(mesh):
 
     if mesh.is_watertight:
         return mesh
-    return trimesh.boolean.union([mesh, mesh], engine="manifold", check_volume=False)
+    fixed = trimesh.boolean.union([mesh, mesh], engine="manifold",
+                                  check_volume=False)
+    if len(fixed.faces) == 0:
+        # manifold "healed" a badly-open mesh down to nothing once and
+        # every downstream tool quietly measured the void
+        raise ValueError(
+            "heal: self-union returned an EMPTY mesh — source has open "
+            "seams beyond repair; fix the geometry, don't measure nothing")
+    return fixed
 
 
 def load_target(target: str, center: str | bool = "xy", tess: float = 0.02):

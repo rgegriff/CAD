@@ -374,13 +374,14 @@ def guts_tracks(mesh, axis, step: float = 1.0, close_r: float = 1.5,
 
 
 def report_figures(tracks) -> str:
-    """Gut tracks as paste-ready figure declarations (--guts --figures)."""
-    from .figures import emit, parameterize
+    """Gut tracks as paste-ready figure declarations (--guts --figures).
 
-    lines = ["guts: %d tracks as figures — build with fig.build(u, v, n); "
-             "imports: from cadlib.figures import declare, const, ramp, "
-             "knots, bow" % len(tracks)]
-    for i, tr in enumerate(tracks):
+    Mirror pairs fold to one master + `.mirror("u")` — the symmetry is
+    stated, not duplicated."""
+    from .figures import emit, fold_mirrors, parameterize
+
+    figs = []
+    for tr in tracks:
         rows = []
         for t, shape, p in tr["stations"]:
             if shape == "circle":
@@ -389,11 +390,22 @@ def report_figures(tracks) -> str:
                 rows.append(dict(t=t, w=p["w"], h=p["h"],
                                  corner_r=p["corner_r"],
                                  cu=p["cx"], cv=p["cy"]))
-        fig = parameterize(rows)
+        figs.append(parameterize(rows))
+
+    lines = ["guts: %d tracks as figures — build with fig.build(u, v, n); "
+             "imports: from cadlib.figures import declare, const, ramp, "
+             "knots, bow" % len(tracks)]
+    for i, (tr, f) in enumerate(zip(tracks, fold_mirrors(figs))):
         lines.append("")
         lines.append(f"# GUT{i} kind={tr['kind']}")
-        lines += ["# " + ln for ln in fig.describe().splitlines()]
-        lines.append(emit(fig, f"GUT{i}"))
+        if f["mirror_of"] is not None:
+            lines.append(f'GUT{i} = GUT{f["mirror_of"]}.mirror("u")')
+            continue
+        if "dev" in f:
+            worst = max(f["dev"].values())
+            lines.append(f"# mirror-folded master (pair dev {worst:.2f})")
+        lines += ["# " + ln for ln in f["figure"].describe().splitlines()]
+        lines.append(emit(f["figure"], f"GUT{i}"))
     return "\n".join(lines)
 
 
