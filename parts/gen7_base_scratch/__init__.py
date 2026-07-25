@@ -239,11 +239,17 @@ def _arch(p: Params):
                (-1.69, 55.6), (-1.69, 57.6), (2.16, 57.82), (4.20, 54.44),
                (10.27, 51.02), (26.0, 51.02), (26.0, 24.7)]
     bay = _prism_yz(ceiling, -13.5, 13.5)
-    # upper center pocket (plan z=61): the block's rear face recesses to
-    # y=-1.69 for |x|<11.75 all the way to the top
-    bay = bay.union(_prism_yz(
-        [(-1.69, 55.0), (-1.69, 66.0), (26.0, 66.0), (26.0, 55.0)],
-        -11.75, 11.75))
+    # upper center pocket, walls per the plan z=61 recipe: register faces
+    # at x=+-12.35 stepping to 12.60 behind y=2.11, chamfered to 11.75 at
+    # the front corners (the drop-in piece registers on 12.35, not 11.75)
+    pocket_plan = [
+        (-11.75, -1.69), (11.75, -1.69), (12.35, -1.09), (12.35, 1.86),
+        (12.60, 2.11), (12.60, 26.0), (-12.60, 26.0), (-12.60, 2.11),
+        (-12.35, 1.86), (-12.35, -1.09),
+    ]
+    bay = bay.union(
+        cq.Workplane("XY", origin=(0, 0, 55.0))
+        .polyline(pocket_plan).close().extrude(11.0))
     for sx in (1, -1):
         strip = (cq.Workplane("XZ", origin=(0, 26.0, 0))
                  .polyline([(sx * x, z) for x, z in
