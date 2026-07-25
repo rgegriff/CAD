@@ -46,7 +46,9 @@ REFERENCES = ["{ref}"]
 # MEASURED FACTS (generated — regenerate with `cad scaffold`, edit names only)
 # ---------------------------------------------------------------------------
 
-# (axis, u, v, bore_r, t0, t1, status) — cad holes census of the reference
+# (axis, u, v, bore_r, t0, t1, status, segments) — cad holes census of the
+# reference. segments = ((kind, r0, r1, s0, s1), ...): the full drilled
+# stack — bores, counterbores, chamfer tapers — not just the dominant bore.
 HOLES = [
 {holes_rows}
 ]
@@ -67,14 +69,24 @@ class Params:
 
 
 def _holes(p: Params) -> list[cq.Solid]:
-    """Every censused hole/bore as a cutting cylinder. Generated, working."""
+    """Every censused hole/bore as its full segment STACK — bores as
+    cylinders, tapers (chamfers/countersinks) as cones. Generated, working."""
     cuts = []
-    for axis, u, v, r, t0, t1, _status in HOLES:
+    for axis, u, v, r, t0, t1, _status, segs in HOLES:
         a = _AXES[axis]
         (ux, uy, uz), (vx, vy, vz) = _UV[axis]
         base = cq.Vector(ux * u + vx * v, uy * u + vy * v, uz * u + vz * v)
-        cuts.append(cq.Solid.makeCylinder(
-            r, (t1 - t0) + 0.6, base + a * (t0 - 0.3), a))
+        if not segs:
+            segs = (("bore", r, r, t0, t1),)
+        for kind, r0, r1, s0, s1 in segs:
+            pad_lo = 0.3 if abs(s0 - t0) < 0.05 else 0.11
+            pad_hi = 0.3 if abs(s1 - t1) < 0.05 else 0.11
+            start = base + a * (s0 - pad_lo)
+            length = (s1 - s0) + pad_lo + pad_hi
+            if kind == "bore" or abs(r1 - r0) < 0.02:
+                cuts.append(cq.Solid.makeCylinder(max(r0, r1), length, start, a))
+            else:
+                cuts.append(cq.Solid.makeCone(r0, r1, length, start, a))
     return cuts
 
 
@@ -265,9 +277,13 @@ def _emit_into(pkg: Path, name, ref, census, groups, mesh, aux=(),
         for h in g.holes:
             u, v = _hole_uvw(h)
             if xyz:
+                segtxt = ", ".join(
+                    f'("{sg["kind"]}", {sg["r0"]:.2f}, {sg["r1"]:.2f}, '
+                    f'{sg["t0"]:.2f}, {sg["t1"]:.2f})' for sg in h.segments)
                 holes_rows.append(
                     f'    ("{h.axis_name}", {u:.3f}, {v:.3f}, {h.bore_r:.2f}, '
-                    f'{h.t0:.2f}, {h.t1:.2f}, "{h.status}"),  # {pname}'
+                    f'{h.t0:.2f}, {h.t1:.2f}, "{h.status}",\n'
+                    f'     ({segtxt},)),  # {pname}'
                 )
             else:
                 e = tuple(round(float(x), 2) for x in h.point(h.t1))

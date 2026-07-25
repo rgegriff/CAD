@@ -24,36 +24,54 @@ REFERENCES = ["references/herome_gen7_universal_base_v2.stl"]
 
 # (axis, u, v, bore_r, t0, t1, status) — cad holes census of the reference
 HOLES = [
-    # g0_aux_through: tilted axis (0.0, -0.938, 0.346) — drill r=1.54 depth 0.8 from (-7.0, -17.57, 47.24) (not cut by _holes; see views/aux*.svg)
-    # g0_aux_through: tilted axis (0.0, -0.938, 0.346) — drill r=1.54 depth 0.4 from (7.0, -17.62, 47.1) (not cut by _holes; see views/aux*.svg)
-    # g1_aux_blind: tilted axis (0.0, -0.938, 0.346) — drill r=2.06 depth 6.4 from (-16.0, -24.17, 29.61) (not cut by _holes; see views/aux*.svg)
-    # g1_aux_blind: tilted axis (0.0, -0.938, 0.346) — drill r=2.06 depth 6.4 from (16.0, -24.17, 29.61) (not cut by _holes; see views/aux*.svg)
-    # g2_aux_blind: tilted axis (0.0, -0.938, 0.346) — drill r=2.06 depth 6.4 from (16.0, -13.2, 59.68) (not cut by _holes; see views/aux*.svg)
-    # g2_aux_blind: tilted axis (0.0, -0.938, 0.346) — drill r=2.06 depth 6.4 from (-16.0, -13.2, 59.68) (not cut by _holes; see views/aux*.svg)
-    ("X", -10.896, 35.318, 2.06, -17.42, -11.52, "BLIND"),  # g3_x_blind
-    ("X", -10.892, 35.318, 2.06, 11.58, 17.48, "BLIND"),  # g3_x_blind
-    ("X", -10.894, 28.519, 2.06, -17.42, -11.52, "BLIND"),  # g4_x_blind
-    ("X", -10.896, 28.521, 2.06, 11.58, 17.48, "BLIND"),  # g4_x_blind
-    ("X", 18.109, 47.018, 2.06, -20.82, -13.52, "THROUGH"),  # g5_x_through
-    ("X", 18.109, 47.018, 2.06, 13.58, 20.78, "THROUGH"),  # g5_x_through
-    ("X", 18.109, 29.018, 2.06, -20.82, -13.52, "THROUGH"),  # g6_x_through
-    ("X", 18.108, 29.020, 2.06, 13.58, 20.78, "THROUGH"),  # g6_x_through
-    ("X", 11.661, 42.120, 2.07, -17.42, -13.62, "THROUGH"),  # g7_x_through
-    ("X", 11.659, 42.120, 2.06, 13.58, 17.48, "THROUGH"),  # g7_x_through
-    ("X", 11.660, 35.319, 2.06, -17.42, -13.62, "THROUGH"),  # g8_x_through
-    ("X", 11.660, 35.319, 2.06, 13.58, 17.48, "THROUGH"),  # g8_x_through
-    ("X", 11.658, 28.518, 2.06, -17.42, -13.52, "THROUGH"),  # g9_x_through
-    ("X", 11.655, 28.521, 2.06, 13.58, 17.48, "THROUGH"),  # g9_x_through
-    ("Y", 7.002, 46.970, 1.49, -17.11, -14.51, "THROUGH"),  # g10_y_through
-    ("Y", -7.000, 46.972, 1.49, -17.11, -14.51, "THROUGH"),  # g10_y_through
-    ("Y", 16.000, 44.069, 2.06, 20.69, 25.59, "BLIND"),  # g11_y_blind
-    ("Y", -16.004, 44.067, 2.06, 20.69, 25.59, "BLIND"),  # g11_y_blind
-    ("Y", 16.002, 31.620, 2.06, 20.69, 25.59, "BLIND"),  # g12_y_blind
-    ("Y", -16.002, 31.618, 2.06, 20.69, 25.59, "BLIND"),  # g12_y_blind
-    ("Z", -11.001, -16.594, 2.06, 24.92, 30.82, "BLIND"),  # g13_z_blind
-    ("Z", 11.002, -16.594, 2.06, 24.92, 30.82, "BLIND"),  # g13_z_blind
-    ("Z", -15.001, -3.926, 2.06, 51.42, 63.42, "BLIND"),  # g14_z_blind
-    ("Z", 15.003, -3.926, 2.06, 51.42, 63.42, "BLIND"),  # g14_z_blind
+    ("X", 18.109, 47.018, 2.06, -20.82, -13.52, "THROUGH",
+     (("bore", 2.31, 2.31, -20.82, -20.62), ("bore", 2.19, 2.19, -20.52, -20.32), ("bore", 2.06, 2.06, -20.22, -13.52),)),
+    ("X", 18.109, 29.018, 2.06, -20.82, -13.52, "THROUGH",
+     (("bore", 2.31, 2.31, -20.82, -20.62), ("bore", 2.19, 2.19, -20.52, -20.32), ("bore", 2.06, 2.06, -20.22, -13.52),)),
+    ("X", -10.896, 35.318, 2.06, -17.42, -11.52, "BLIND",
+     (("bore", 2.27, 2.27, -17.42, -17.22), ("bore", 2.16, 2.16, -17.12, -16.92), ("bore", 2.06, 2.06, -16.82, -11.52),)),
+    ("X", -10.894, 28.519, 2.06, -17.42, -11.52, "BLIND",
+     (("bore", 2.27, 2.27, -17.42, -17.22), ("bore", 2.16, 2.16, -17.12, -16.92), ("bore", 2.06, 2.06, -16.82, -11.52),)),
+    ("X", 11.661, 42.120, 2.07, -17.42, -13.62, "THROUGH",
+     (("bore", 2.27, 2.27, -17.42, -17.22), ("bore", 2.16, 2.16, -17.12, -16.92), ("bore", 2.07, 2.07, -16.82, -13.62),)),
+    ("X", 11.660, 35.319, 2.06, -17.42, -13.62, "THROUGH",
+     (("bore", 2.27, 2.27, -17.42, -17.22), ("bore", 2.16, 2.16, -17.12, -16.92), ("bore", 2.06, 2.06, -16.82, -13.62),)),
+    ("X", 11.658, 28.518, 2.06, -17.42, -13.52, "THROUGH",
+     (("bore", 2.27, 2.27, -17.42, -17.22), ("bore", 2.16, 2.16, -17.12, -16.92), ("bore", 2.06, 2.06, -16.82, -13.52),)),
+    ("X", -10.892, 35.318, 2.06, 11.58, 17.48, "BLIND",
+     (("bore", 2.06, 2.06, 11.58, 16.78), ("bore", 2.14, 2.14, 16.88, 17.08), ("bore", 2.26, 2.26, 17.18, 17.38), ("taper", 2.34, 2.34, 17.48, 17.48),)),
+    ("X", -10.896, 28.521, 2.06, 11.58, 17.48, "BLIND",
+     (("bore", 2.06, 2.06, 11.58, 16.78), ("bore", 2.14, 2.14, 16.88, 17.08), ("bore", 2.26, 2.26, 17.18, 17.38), ("taper", 2.34, 2.34, 17.48, 17.48),)),
+    ("X", 11.659, 42.120, 2.06, 13.58, 17.48, "THROUGH",
+     (("bore", 2.06, 2.06, 13.58, 16.78), ("taper", 2.11, 2.15, 16.88, 16.98), ("bore", 2.26, 2.26, 17.18, 17.38), ("taper", 2.34, 2.34, 17.48, 17.48),)),
+    ("X", 11.660, 35.319, 2.06, 13.58, 17.48, "THROUGH",
+     (("bore", 2.06, 2.06, 13.58, 16.78), ("bore", 2.15, 2.15, 16.88, 17.08), ("bore", 2.26, 2.26, 17.18, 17.38), ("taper", 2.34, 2.34, 17.48, 17.48),)),
+    ("X", 11.655, 28.521, 2.06, 13.58, 17.48, "THROUGH",
+     (("bore", 2.06, 2.06, 13.58, 16.78), ("bore", 2.15, 2.15, 16.88, 17.08), ("bore", 2.26, 2.26, 17.18, 17.38), ("taper", 2.34, 2.34, 17.48, 17.48),)),
+    ("X", 18.109, 47.018, 2.06, 13.58, 20.78, "THROUGH",
+     (("bore", 2.06, 2.06, 13.58, 20.18), ("bore", 2.18, 2.18, 20.28, 20.48), ("bore", 2.29, 2.29, 20.58, 20.78),)),
+    ("X", 18.108, 29.020, 2.06, 13.58, 20.78, "THROUGH",
+     (("bore", 2.06, 2.06, 13.58, 20.18), ("bore", 2.17, 2.17, 20.28, 20.48), ("bore", 2.29, 2.29, 20.58, 20.78),)),
+    ("Y", 7.002, 46.970, 1.49, -17.11, -14.51, "THROUGH",
+     (("bore", 1.49, 1.49, -17.11, -14.51),)),
+    ("Y", -7.000, 46.972, 1.49, -17.11, -14.51, "THROUGH",
+     (("bore", 1.49, 1.49, -17.11, -14.51),)),
+    ("Y", 16.000, 44.069, 2.06, 20.69, 25.59, "BLIND",
+     (("bore", 2.06, 2.06, 20.69, 24.89), ("bore", 2.15, 2.15, 24.99, 25.19), ("bore", 2.26, 2.26, 25.29, 25.49), ("taper", 2.34, 2.34, 25.59, 25.59),)),
+    ("Y", 16.002, 31.620, 2.06, 20.69, 25.59, "BLIND",
+     (("bore", 2.06, 2.06, 20.69, 24.89), ("bore", 2.15, 2.15, 24.99, 25.19), ("bore", 2.26, 2.26, 25.29, 25.49), ("taper", 2.34, 2.34, 25.59, 25.59),)),
+    ("Y", -16.004, 44.067, 2.06, 20.69, 25.59, "BLIND",
+     (("bore", 2.06, 2.06, 20.69, 24.89), ("bore", 2.15, 2.15, 24.99, 25.19), ("bore", 2.26, 2.26, 25.29, 25.49), ("taper", 2.34, 2.34, 25.59, 25.59),)),
+    ("Y", -16.002, 31.618, 2.06, 20.69, 25.59, "BLIND",
+     (("bore", 2.06, 2.06, 20.69, 24.89), ("bore", 2.15, 2.15, 24.99, 25.19), ("bore", 2.26, 2.26, 25.29, 25.49), ("taper", 2.34, 2.34, 25.59, 25.59),)),
+    ("Z", -11.001, -16.594, 2.06, 24.92, 30.82, "BLIND",
+     (("bore", 2.31, 2.31, 24.92, 25.12), ("bore", 2.19, 2.19, 25.22, 25.42), ("bore", 2.06, 2.06, 25.52, 30.82),)),
+    ("Z", 11.002, -16.594, 2.06, 24.92, 30.82, "BLIND",
+     (("bore", 2.31, 2.31, 24.92, 25.12), ("bore", 2.19, 2.19, 25.22, 25.42), ("bore", 2.06, 2.06, 25.52, 30.82),)),
+    ("Z", -15.001, -3.926, 2.06, 51.42, 63.42, "BLIND",
+     (("bore", 2.06, 2.06, 51.42, 60.62), ("bore", 2.14, 2.14, 60.72, 60.92), ("bore", 2.26, 2.26, 61.02, 61.22), ("taper", 2.34, 2.34, 61.32, 61.32), ("bore", 2.76, 2.76, 61.42, 61.72), ("bore", 3.05, 3.05, 63.02, 63.42),)),
+    ("Z", 15.003, -3.926, 2.06, 51.42, 63.42, "BLIND",
+     (("bore", 2.06, 2.06, 51.42, 60.62), ("bore", 2.15, 2.15, 60.72, 60.92), ("bore", 2.26, 2.26, 61.02, 61.22), ("taper", 2.34, 2.34, 61.32, 61.32), ("bore", 2.78, 2.78, 61.42, 61.92), ("taper", 2.84, 2.84, 62.02, 62.02), ("bore", 3.00, 3.00, 62.72, 63.12), ("bore", 3.07, 3.07, 63.22, 63.42),)),
 ]
 
 # (axis, u, v, w, h, corner_r, t0, t1, status) — slot/window census
@@ -86,14 +104,22 @@ class Params:
 
 
 def _holes(p: Params) -> list[cq.Solid]:
-    """Every censused hole/bore as a cutting cylinder. Generated, working."""
+    """Every censused hole/bore as its full segment STACK — bores as
+    cylinders, tapers (chamfers/countersinks) as cones."""
     cuts = []
-    for axis, u, v, r, t0, t1, _status in HOLES:
+    for axis, u, v, r, t0, t1, _status, segs in HOLES:
         a = _AXES[axis]
         (ux, uy, uz), (vx, vy, vz) = _UV[axis]
         base = cq.Vector(ux * u + vx * v, uy * u + vy * v, uz * u + vz * v)
-        cuts.append(cq.Solid.makeCylinder(
-            r, (t1 - t0) + 0.6, base + a * (t0 - 0.3), a))
+        for kind, r0, r1, s0, s1 in segs:
+            pad_lo = 0.3 if abs(s0 - t0) < 0.05 else 0.11
+            pad_hi = 0.3 if abs(s1 - t1) < 0.05 else 0.11
+            start = base + a * (s0 - pad_lo)
+            length = (s1 - s0) + pad_lo + pad_hi
+            if kind == "bore" or abs(r1 - r0) < 0.02:
+                cuts.append(cq.Solid.makeCylinder(max(r0, r1), length, start, a))
+            else:
+                cuts.append(cq.Solid.makeCone(r0, r1, length, start, a))
     return cuts
 
 
@@ -182,10 +208,15 @@ STATIONS = [
 # step to 13.50 — carved OUT of the arch cutter so the material stays.
 STRIP = [(12.42, 21.41), (13.50, 21.41), (13.50, 26.0), (12.42, 26.0)]
 
-# Fan-corner heat-set inserts (aux census): entry points + depth measured.
-AUX_HOLES = [
-    ((-16.0, -24.17, 29.61), 2.06, 6.4), ((16.0, -24.17, 29.61), 2.06, 6.4),
-    ((16.0, -13.2, 59.68), 2.06, 6.4), ((-16.0, -13.2, 59.68), 2.06, 6.4),
+# Fan-corner inserts + any other tilted drills: full censused stacks along
+# the fan normal, keyed by their entry point (t1 end, the open side).
+AUX_STACKS = [
+    ((-16.00, -24.17, 29.61), (("bore", 2.06, 2.06, 26.52, 32.32), ("bore", 2.17, 2.17, 32.42, 32.62), ("bore", 2.28, 2.28, 32.72, 32.92),)),
+    ((16.00, -24.17, 29.61), (("bore", 2.06, 2.06, 26.52, 32.32), ("bore", 2.17, 2.17, 32.42, 32.62), ("bore", 2.28, 2.28, 32.72, 32.92),)),
+    ((16.00, -13.20, 59.68), (("bore", 2.06, 2.06, 26.62, 32.42), ("bore", 2.16, 2.16, 32.52, 32.72), ("bore", 2.27, 2.27, 32.82, 33.02),)),
+    ((-16.00, -13.20, 59.68), (("bore", 2.06, 2.06, 26.62, 32.42), ("bore", 2.16, 2.16, 32.52, 32.72), ("bore", 2.27, 2.27, 32.82, 33.02),)),
+    ((-7.00, -17.57, 47.24), (("bore", 1.54, 1.54, 32.02, 32.82),)),
+    ((7.00, -17.62, 47.10), (("bore", 1.54, 1.54, 32.42, 32.82),)),
 ]
 
 
@@ -275,29 +306,20 @@ def _windows_and_slot(p: Params):
     return cuts
 
 
-def _top_counterbores(p: Params):
-    """The top screw wells (census segments of the z-stack at (±15, -3.93)):
-    the generated _holes() flattens the stack to its dominant bore r2.06 —
-    these add the counterbore steps back: r2.85 from the z=61.34 ledge,
-    opening to r3.07 at the face. Mating-critical: the screw heads and the
-    top-face profile live here."""
-    cuts = []
-    for sx in (1, -1):
-        base = cq.Vector(sx * 15.0, -3.93, 61.34)
-        cuts.append(cq.Solid.makeCylinder(2.85, 1.3, base, cq.Vector(0, 0, 1)))
-        cuts.append(cq.Solid.makeCone(2.85, 3.07, 0.9,
-                                      base + cq.Vector(0, 0, 1.3), cq.Vector(0, 0, 1)))
-        cuts.append(cq.Solid.makeCylinder(3.07, 1.5,
-                                          base + cq.Vector(0, 0, 2.2), cq.Vector(0, 0, 1)))
-    return cuts
-
-
 def _aux_drills(p: Params):
-    """Fan-corner inserts, drilled along the plate normal."""
+    """Tilted-axis drills as their full stacks (chamfers included)."""
     cuts = []
-    for (x, y, z), r, depth in AUX_HOLES:
-        pnt = cq.Vector(x, y, z) + _N * 0.3
-        cuts.append(cq.Solid.makeCylinder(r, depth + 0.6, pnt, _N * -1.0))
+    for (x, y, z), segs in AUX_STACKS:
+        entry_t = segs[-1][4]
+        base = cq.Vector(x, y, z) - _N * entry_t   # foot of the axis
+        for kind, r0, r1, s0, s1 in segs:
+            pad = 0.25
+            start = base + _N * (s0 - pad)
+            length = (s1 - s0) + 2 * pad
+            if kind == "bore" or abs(r1 - r0) < 0.02:
+                cuts.append(cq.Solid.makeCylinder(max(r0, r1), length, start, _N))
+            else:
+                cuts.append(cq.Solid.makeCone(r0, r1, length, start, _N))
     return cuts
 
 
@@ -307,7 +329,7 @@ def _body(p: Params) -> cq.Workplane:
     solid = solid.union(_prism_yz(WING, -20, -20.82))
     solid = solid.cut(_chamber(p))
     solid = solid.cut(_arch(p))
-    for cut in _windows_and_slot(p) + _aux_drills(p) + _top_counterbores(p):
+    for cut in _windows_and_slot(p) + _aux_drills(p):
         solid = solid.cut(cut)
     return solid
 

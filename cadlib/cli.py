@@ -248,6 +248,13 @@ def test_builds_valid():
 '''
 
 
+def cmd_whatis(args) -> int:
+    from . import whatis
+
+    print(whatis.run(args.name))
+    return 0
+
+
 def cmd_decks(args) -> int:
     from . import decks, holes
 
@@ -466,6 +473,14 @@ def main(argv=None) -> int:
     p_sc.add_argument("ref", help="reference mesh path")
     p_sc.add_argument("--dir", default="parts", help="parent dir (default parts)")
     p_sc.set_defaults(func=cmd_scaffold)
+
+    p_wi = sub.add_parser(
+        "whatis", help="explain the face selected in polyview: nearest features "
+                       "on part AND reference, stacks compared"
+    )
+    p_wi.add_argument("name", nargs="?", default=None,
+                      help="part name (default: polyview's current part)")
+    p_wi.set_defaults(func=cmd_whatis)
 
     p_dk = sub.add_parser(
         "decks", help="planar deck levels by height: base/pad tops, roofs, floors"
