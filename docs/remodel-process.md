@@ -77,8 +77,15 @@ cadlib.figures.parameterize() and it becomes a LOGICAL FIGURE: each
 column fitted to line/arc curves over t, the family named from the
 signatures ("teardrop, r 18.95→12.96, droop −0.2/mm"), residuals
 reported. Figures are the manipulable form — the table is just their
-sampling. Model the hollow from it as a fixed named solid;
-model guts as things *added into* it. Known limit: stations read
+sampling — and the loop is closed: `cad cavity --guts --figures`
+prints each track as a paste-ready `declare()` (const/ramp/knots/bow
+per column, dev comments for honesty), the part states that
+declaration instead of the table, and `Figure.build(u, v, n)` lofts
+it into the solid. Frames are honored as given (the gen7 fan frame is
+left-handed — v is not n×u). Model the hollow as a fixed named solid;
+model guts as figures *added into* it, and never wrap their lofts in
+a silent try/except — a swallowed loft failure hid the gen7 core
+island (3.2k mm³) for a full day. Known limit: stations read
 ~0.15–0.25mm small (voxel + reclaim residual at pitch 0.2) — confirm
 exact rims from `profiles`/`sections`, use cavity stations for shape,
 trend, and topology.
@@ -138,8 +145,10 @@ conclusion; extend the tables with care and cite what you add.
   T-webs; thickness decomposition can't split them — needs ORIENTED
   web decomposition. (~2k mm³ of the blind rebuild's remaining MISSING.)
 - Figures next rungs: symmetry/datum folding (mirrored arms → one ×
-  mirror; centers "ride the spine"), Figure.build() so parts declare
-  figures instead of tables, relations (bar span = bell_r − core_r).
+  mirror; centers "ride the spine"), relations (bar span = bell_r −
+  core_r). Figure.build()/declare()/emit() shipped — parts declare
+  figures now; the chamber STATIONS table is the next conversion
+  candidate (two figures: bell + outlet ramp).
 - Interior accuracy: spine-first stations (re-slice ⊥ the fitted
   centerline) + mesh-metrology (voxel cavity as MASK, original facets
   as truth); MIN_WALL probe → auto backstop capsules ("pimples" are
