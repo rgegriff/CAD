@@ -35,6 +35,8 @@ in `references/`.
     cad profile <ref.stl> z 5.5      # section recipe: lines + arcs w/ radii
     cad profile <ref.stl> z 5.5 --cq # paste-ready ("L"/"A") tables for _path(),
                                      # every wire OCCT-preflighted
+    cad whatis [part]                # explain the face selected in polyview:
+                                     # part-vs-reference stacks + a verdict
     python tools/sections.py z 35.32 -v   # loop survey at a station (Gen7)
 
 `cad holes` output is paste-ready Python — hole tables are generated, not
@@ -64,10 +66,18 @@ For ducted/hollow parts, the cavity is a first-class object:
 - `--close`: half-width of the widest *gut* (vane/bar/core strut) to
   erase per-station, recovering the pre-guts hollow.
 
+Add `--guts` to also chain the solids INSIDE the hollow (per station,
+guts = closed_hollow − open_cavity; thickness decomposition splits
+core from webs) into per-track station tables — cores, bars, vanes.
+
 Outputs: the cavity STL (also the CFD fluid domain) and fitted station
 profiles — circle/roundrect/obround per station plus trends ("radius
-18.9→12.2, linear; center droops +0.94/mm"). That table IS the parametric
-recipe for the chamber. Model the hollow from it as a fixed named solid;
+18.9→12.2, linear; center droops +0.94/mm"). Feed any station table (chamber or gut) to
+cadlib.figures.parameterize() and it becomes a LOGICAL FIGURE: each
+column fitted to line/arc curves over t, the family named from the
+signatures ("teardrop, r 18.95→12.96, droop −0.2/mm"), residuals
+reported. Figures are the manipulable form — the table is just their
+sampling. Model the hollow from it as a fixed named solid;
 model guts as things *added into* it. Known limit: stations read
 ~0.15–0.25mm small (voxel + reclaim residual at pitch 0.2) — confirm
 exact rims from `profiles`/`sections`, use cavity stations for shape,
@@ -124,6 +134,19 @@ conclusion; extend the tables with care and cite what you add.
 
 ## Known gaps (candidates for pass 5)
 
+- Shelf/wide-web guts: wall-to-wall strips merge with the blade into
+  T-webs; thickness decomposition can't split them — needs ORIENTED
+  web decomposition. (~2k mm³ of the blind rebuild's remaining MISSING.)
+- Figures next rungs: symmetry/datum folding (mirrored arms → one ×
+  mirror; centers "ride the spine"), Figure.build() so parts declare
+  figures instead of tables, relations (bar span = bell_r − core_r).
+- Interior accuracy: spine-first stations (re-slice ⊥ the fitted
+  centerline) + mesh-metrology (voxel cavity as MASK, original facets
+  as truth); MIN_WALL probe → auto backstop capsules ("pimples" are
+  derived, not designed); ONE smoothing radius fitted from junction
+  roll-offs, applied in mesh space (see the design grammar in the
+  project memory).
+- Gut loft unions cost ~3min of build — batch them.
 - Curved-centerline station marching (current: single straight axis).
 - Slotted-open bores have no closed loop to census; their arcs are
   claimed in `cad profile` output instead.

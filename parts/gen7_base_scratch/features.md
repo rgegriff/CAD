@@ -26,10 +26,13 @@ enforced in interfaces.py.
 Views: [top](views/top.svg) · [bottom](views/bottom.svg) · [front](views/front.svg) · [side](views/side.svg) · [cut_x](views/cut_x.svg) · [cut_y](views/cut_y.svg)
 
 Open questions / v1 scope notes (blind-build exercise, 2026-07-24):
-- THE GUTS ARE NOT MODELED: shelf vane, hub core, and grille bars — one
-  4.6k mm3 MISSING site at (0, -9.7, 42.1). cad cavity recovers the
-  pre-guts hollow by design; the pipeline has no gut-recovery probe yet.
-  This is the exercise's headline gap.
+- GUTS PARTIALLY RECOVERED (cad cavity --guts, 6ba3119): core teardrop,
+  both crossbar arms, blade, splitter foot extracted and lofted back
+  (MISSING 4.6k -> 4.1k mm3). Still missing: the SHELF (wall-to-wall
+  strips merge with the blade into T-webs; needs oriented web
+  decomposition). Top counterbores + entry chamfers now cut from census
+  segment stacks; pocket register walls fixed at ±12.35 (polyview /
+  cad whatis guided).
 - under-bell exterior sculpt not modeled (ADDED ~280 mm2 x2 at
   (±10.6, -15.3, 32.7)) — silhouette prism vs the kit's shaped underside
 - window2/slot fence at (±19.3, 15.5): the kit merges them in the outer
