@@ -10,6 +10,12 @@ signatures (cylinder / cone / teardrop / slab / wedge / loft), and returns
 a Figure whose sample() regenerates stations from the CURVES — so the
 figure round-trips: edit a knob, stations follow. describe() prints the
 human recipe; residuals say how honest the simplification is.
+
+declare() is the same Figure written BY HAND — a part states its guts as
+`declare("teardrop", ..., w=ramp(21.6, 4.3))` instead of a 20-row table;
+emit() writes that declaration from a fitted figure (paste-ready), and
+Figure.build() lofts any figure into a solid, so the declaration is the
+single source the geometry flows from.
 """
 
 from __future__ import annotations
@@ -93,6 +99,48 @@ class Figure:
             out.append(row)
         return out
 
+    def build(self, origin=(0, 0, 0), u=(1, 0, 0), v=(0, 1, 0), n=(0, 0, 1),
+              sections=None, ruled=True):
+        """Loft the figure into a solid in the frame (origin, u, v, n).
+
+        Station centers land at origin + u*cu + v*cv + n*t. The triad is
+        honored as GIVEN — it may be left-handed (the gen7 fan frame is:
+        stations march along -N while cv stays on +V), so v is never
+        derived from n x u. Section wires lie in the (u, v) plane.
+        """
+        import cadquery as cq
+
+        U, V, N, O = (x if isinstance(x, cq.Vector) else cq.Vector(*x)
+                      for x in (u, v, n, origin))
+        normal = U.cross(V)
+        rows = self.sample(sections)
+        # loft sections must stay edge-compatible: round every corner or
+        # none, decided once for the whole figure
+        rounded = any((r.get("corner_r") or 0.0) > 0.02 for r in rows)
+        wires = []
+        for row in rows:
+            center = (O + U * (row.get("cu") or 0.0)
+                      + V * (row.get("cv") or 0.0) + N * row["t"])
+            if self.section == "circle":
+                r = row.get("r") or 0.0
+                if r < 0.05:
+                    continue
+                wires.append(cq.Wire.makeCircle(r, center, normal))
+            else:
+                w, h = row.get("w") or 0.0, row.get("h") or 0.0
+                if w < 0.1 or h < 0.1:
+                    continue
+                rc = max(0.0, min(row.get("corner_r") or 0.0,
+                                  min(w, h) / 2 - 0.05))
+                if rounded:
+                    rc = max(rc, 0.03)
+                plane = cq.Plane(origin=center, xDir=U, normal=normal)
+                wp = cq.Workplane(plane).rect(w - 2 * rc, h - 2 * rc)
+                wires.append(wp.offset2D(rc).val() if rounded else wp.val())
+        if len(wires) < 2:
+            raise ValueError(f"{self.family}: fewer than two buildable stations")
+        return cq.Solid.makeLoft(wires, ruled)
+
     def describe(self):
         lines = [f"{self.family} ({self.section} sections, "
                  f"t {self.t_span[0]:.2f} -> {self.t_span[1]:.2f}, "
@@ -100,6 +148,82 @@ class Figure:
                  f"{sum(len(c.segments) for c in self.curves.values())} curve segs)"]
         lines += ["  " + c.brief() for c in self.curves.values()]
         return "\n".join(lines)
+
+
+def const(v):
+    """A column that holds one value across the figure's span."""
+    return ("const", float(v))
+
+
+def ramp(v0, v1):
+    """A column that runs linearly v0 -> v1 across the figure's span."""
+    return ("ramp", float(v0), float(v1))
+
+
+def knots(*pts):
+    """A column as a polyline through (t, v) breakpoints."""
+    if len(pts) < 2:
+        raise ValueError("knots wants at least two (t, v) points")
+    return ("knots", tuple((float(t), float(v)) for t, v in pts))
+
+
+def bow(p0, pm, p1):
+    """A column as one arc through three (t, v) points."""
+    (ax, ay), (bx, by), (cx, cy) = p0, pm, p1
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-9:
+        raise ValueError("bow points are collinear — use knots")
+    aa, bb, cc = ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy
+    ux = (aa * (by - cy) + bb * (cy - ay) + cc * (ay - by)) / d
+    uy = (aa * (cx - bx) + bb * (ax - cx) + cc * (bx - ax)) / d
+    r = float(np.hypot(ax - ux, ay - uy))
+    a0 = np.degrees(np.arctan2(ay - uy, ax - ux))
+    a1 = np.degrees(np.arctan2(cy - uy, cx - ux))
+    return ("bow", (tuple(map(float, p0)), tuple(map(float, pm)),
+                    tuple(map(float, p1))), (float(ux), float(uy)), r,
+            float(a1 - a0))
+
+
+def _spec_segments(spec, t0, t1):
+    """One column spec (or a chained list of them) -> fit-dialect segments."""
+    if isinstance(spec, (list,)):
+        return [s for piece in spec for s in _spec_segments(piece, t0, t1)]
+    if isinstance(spec, (int, float)):
+        spec = const(spec)
+    kind = spec[0]
+    if kind == "const":
+        return [("line", (t0, spec[1]), (t1, spec[1]))]
+    if kind == "ramp":
+        return [("line", (t0, spec[1]), (t1, spec[2]))]
+    if kind == "knots":
+        pts = spec[1]
+        return [("line", pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+    if kind == "bow":
+        (p0, pm, p1), center, r, sweep = spec[1], spec[2], spec[3], spec[4]
+        return [("arc", p0, pm, p1, center, r, sweep)]
+    raise ValueError(f"unknown column spec {spec!r}")
+
+
+def declare(family, *, section, t, stations=0, **columns) -> Figure:
+    """A Figure stated by hand: the part-source form of a station table.
+
+    section is "circle" (needs r) or "roundrect" (needs w, h; corner_r,
+    cu, cv default to 0). Column specs: const / ramp / knots / bow, a bare
+    number (const), or a list of pieces chained in t order.
+    """
+    t0, t1 = float(t[0]), float(t[1])
+    need = ("r",) if section == "circle" else ("w", "h")
+    for name in need:
+        if name not in columns:
+            raise ValueError(f"{section} figure needs a {name!r} column")
+    cols = dict(columns)
+    for name in ("cu", "cv") + (() if section == "circle" else ("corner_r",)):
+        cols.setdefault(name, const(0.0))
+    curves = {name: Curve(name, _spec_segments(spec, t0, t1), 0.0, (t0, t1))
+              for name, spec in cols.items()}
+    return Figure(family=family, section=section, curves=curves,
+                  t_span=(t0, t1),
+                  n_stations=stations or max(2, int(round(abs(t1 - t0))) + 1))
 
 
 def _fit_column(name, ts, vs, tol):
@@ -128,8 +252,13 @@ def parameterize(stations, tol=0.2) -> Figure:
     cols = ("r", "cu", "cv") if circle else ("w", "h", "corner_r", "cu", "cv")
     curves = {}
     for name in cols:
+        # a circle row inside a roundrect track IS a roundrect: w=h=2r,
+        # corner_r=r (0.0 here once cost a loft: one sharp 4-edge wire
+        # among rounded ones and OCCT gives up)
         vs = np.array([r.get(name) if r.get(name) is not None
-                       else (2 * r.get("r", 0) if name in ("w", "h") else 0.0)
+                       else (2 * r.get("r", 0) if name in ("w", "h")
+                             else r.get("r", 0) if name == "corner_r"
+                             else 0.0)
                        for r in rows], dtype=float)
         curves[name] = _fit_column(name, ts, vs, tol)
 
@@ -157,3 +286,53 @@ def parameterize(stations, tol=0.2) -> Figure:
     return Figure(family=family, section="circle" if circle else "roundrect",
                   curves=curves, t_span=(float(ts[0]), float(ts[-1])),
                   n_stations=len(rows))
+
+
+def _emit_curve(c: Curve):
+    """One fitted curve -> its declaration expression + honesty comment."""
+    ends = [c.segments[0][1][1]] + [
+        (s[2] if s[0] == "line" else s[3])[1] for s in c.segments]
+    if c.is_constant:
+        dev = max(c.residual, (max(ends) - min(ends)) / 2)
+        return f"const({np.mean(ends):.2f})", dev
+    pieces, run = [], []
+    for s in c.segments:
+        if s[0] == "line":
+            if not run:
+                run.append(s[1])
+            run.append(s[2])
+        else:
+            if run:
+                pieces.append(("knots", run))
+                run = []
+            pieces.append(("bow", (s[1], s[2], s[3])))
+    if run:
+        pieces.append(("knots", run))
+    exprs = []
+    for kind, data in pieces:
+        if kind == "knots" and len(data) == 2 and len(pieces) == 1:
+            exprs.append(f"ramp({data[0][1]:.2f}, {data[1][1]:.2f})")
+        elif kind == "knots":
+            pts = ", ".join(f"({t:.2f}, {v:.2f})" for t, v in data)
+            exprs.append(f"knots({pts})")
+        else:
+            pts = ", ".join(f"({t:.3f}, {v:.3f})" for t, v in data)
+            exprs.append(f"bow({pts})")
+    expr = exprs[0] if len(exprs) == 1 else "[" + ", ".join(exprs) + "]"
+    return expr, c.residual
+
+
+def emit(fig: Figure, name: str) -> str:
+    """A fitted figure as paste-ready part source (the declare() form)."""
+    order = [k for k in ("r", "w", "h", "corner_r", "cu", "cv")
+             if k in fig.curves]
+    lines = [f"{name} = declare(",
+             f'    "{fig.family}", section="{fig.section}",',
+             f"    t=({fig.t_span[0]:.2f}, {fig.t_span[1]:.2f}), "
+             f"stations={fig.n_stations},"]
+    for k in order:
+        expr, dev = _emit_curve(fig.curves[k])
+        note = f"  # dev {dev:.2f}" if dev >= 0.01 else ""
+        lines.append(f"    {k}={expr},{note}")
+    lines.append(")")
+    return "\n".join(lines)

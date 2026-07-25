@@ -313,7 +313,7 @@ def cmd_cavity(args) -> int:
     print(cavity.run(
         args.target, seed=vec(args.seed), axis=vec(args.axis), caps=caps,
         pitch=args.pitch, r_min=args.rmin, close_r=args.close, step=args.step,
-        center=center, out=args.out, guts=args.guts,
+        center=center, out=args.out, guts=args.guts, figures=args.figures,
     ))
     return 0
 
@@ -545,6 +545,9 @@ def main(argv=None) -> int:
     p_cav.add_argument("--guts", action="store_true",
                        help="also chain the solids INSIDE the hollow (cores, "
                             "vanes, bars) into per-track station tables")
+    p_cav.add_argument("--figures", action="store_true",
+                       help="print gut tracks as paste-ready declare() "
+                            "figures instead of raw station tables")
     p_cav.set_defaults(func=cmd_cavity)
 
     args = parser.parse_args(argv)

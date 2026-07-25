@@ -266,7 +266,7 @@ def report_stations(sts: list[dict]) -> str:
 # ---------------------------------------------------------------------------
 
 def run(target: str, seed, axis, caps=(), pitch=0.2, r_min=1.2, close_r=1.5,
-        step=1.0, center="xy", out=None, guts=False) -> str:
+        step=1.0, center="xy", out=None, guts=False, figures=False) -> str:
     from pathlib import Path
 
     from .holes import load_target
@@ -289,7 +289,9 @@ def run(target: str, seed, axis, caps=(), pitch=0.2, r_min=1.2, close_r=1.5,
             f"guts closed at r={close_r}\n")
     text = head + report_stations(sts)
     if guts:
-        text += "\n\n" + report_guts(guts_tracks(cm, axis, step=step, close_r=close_r))
+        tracks = guts_tracks(cm, axis, step=step, close_r=close_r)
+        text += "\n\n" + (report_figures(tracks) if figures
+                          else report_guts(tracks))
     return text
 
 
@@ -369,6 +371,30 @@ def guts_tracks(mesh, axis, step: float = 1.0, close_r: float = 1.5,
         else:
             tr["kind"] = "island"
     return tracks
+
+
+def report_figures(tracks) -> str:
+    """Gut tracks as paste-ready figure declarations (--guts --figures)."""
+    from .figures import emit, parameterize
+
+    lines = ["guts: %d tracks as figures — build with fig.build(u, v, n); "
+             "imports: from cadlib.figures import declare, const, ramp, "
+             "knots, bow" % len(tracks)]
+    for i, tr in enumerate(tracks):
+        rows = []
+        for t, shape, p in tr["stations"]:
+            if shape == "circle":
+                rows.append(dict(t=t, r=p["r"], cu=p["cx"], cv=p["cy"]))
+            else:
+                rows.append(dict(t=t, w=p["w"], h=p["h"],
+                                 corner_r=p["corner_r"],
+                                 cu=p["cx"], cv=p["cy"]))
+        fig = parameterize(rows)
+        lines.append("")
+        lines.append(f"# GUT{i} kind={tr['kind']}")
+        lines += ["# " + ln for ln in fig.describe().splitlines()]
+        lines.append(emit(fig, f"GUT{i}"))
+    return "\n".join(lines)
 
 
 def report_guts(tracks) -> str:
