@@ -26,19 +26,23 @@ enforced in interfaces.py.
 Views: [top](views/top.svg) · [bottom](views/bottom.svg) · [front](views/front.svg) · [side](views/side.svg) · [cut_x](views/cut_x.svg) · [cut_y](views/cut_y.svg)
 
 Open questions / v1 scope notes (blind-build exercise, 2026-07-24):
-- GUTS PARTIALLY RECOVERED (cad cavity --guts, 6ba3119): core teardrop,
-  both crossbar arms, blade, splitter foot extracted and lofted back
-  (MISSING 4.6k -> 4.1k mm3). Still missing: the SHELF (wall-to-wall
-  strips merge with the blade into T-webs; needs oriented web
-  decomposition). Top counterbores + entry chamfers now cut from census
-  segment stacks; pocket register walls fixed at ±12.35 (polyview /
-  cad whatis guided).
+- GUTS AS DECLARED FIGURES (2eb930c): the five station tables became
+  declare() figures, and the conversion surfaced that the core island
+  (3.2k mm3) had NEVER lofted — _guts' silent try/except ate the
+  failure (one circle station among roundrects). With the island in:
+  volume err -12.9% -> -2.5%, MISSING 4115 -> 2032 mm3, verify 22/30.
+  Still missing: the SHELF (wall-to-wall strips merge with the blade
+  into T-webs; needs oriented web decomposition). ADDED rose ~950 ->
+  1414 mm3 — fitted figures overfill where the real guts are leaner.
+  Top counterbores + entry chamfers cut from census segment stacks;
+  pocket register walls fixed at ±12.35 (polyview / cad whatis guided).
 - under-bell exterior sculpt not modeled (ADDED ~280 mm2 x2 at
   (±10.6, -15.3, 32.7)) — silhouette prism vs the kit's shaped underside
 - window2/slot fence at (±19.3, 15.5): the kit merges them in the outer
   wall band; independently rediscovered by this exercise
-- verify 20/30: most reds trace to holes whose ends live in the unmodeled
-  guts or the over-cut vault
+- verify 22/30: two bottom-insert BLIND checks flipped green with the
+  island; remaining reds trace to the unmodeled shelf and the
+  over-cut vault
 - every number in __init__.py came from probes run in this exercise; the
   existing herome_gen7_base_replica was never opened
 
