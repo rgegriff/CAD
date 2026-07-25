@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 import cadquery as cq
 
-from cadlib.figures import bow, const, declare, knots
+from cadlib.figures import bow, build_chain, const, declare, knots
 
 REFERENCES = ["references/herome_gen7_universal_base_v2.stl"]
 
@@ -180,30 +180,29 @@ MASTER = [
 # slot notch removed (the slot is its own cut)
 WING = [(15.16, 24.92), (15.16, 51.02), (25.61, 51.02), (25.61, 28.50), (20.96, 24.92)]
 
-# Chamber stations from `cad cavity` (t behind fan face along -N, shapes in
-# the fan frame). Circles = the bell; obrounds = the outlet ramp.
-STATIONS = [
-    # face station extrapolated from the bore probe (r 17.84 at t=31) and
-    # the measured taper (-0.55 r/mm): the loft must reach past the face
-    (-33.3, "circle", 18.95, -0.00, 35.95),
-    (-32.13, "circle", 17.55, -0.00, 36.12),
-    (-31.13, "circle", 17.65, -0.00, 35.80),
-    (-30.13, "circle", 17.13, -0.00, 35.67),
-    (-29.13, "circle", 16.54, -0.00, 35.65),
-    (-28.13, "circle", 15.91, -0.00, 35.54),
-    (-27.13, "circle", 15.34, 0.00, 35.34),
-    (-26.13, "circle", 14.73, 0.03, 35.05),
-    (-25.13, "circle", 14.12, -0.00, 34.69),
-    (-24.13, "circle", 13.55, -0.00, 34.40),
-    (-23.13, "circle", 12.96, 0.00, 34.12),
-    (-22.13, "obround", 25.75, 24.24, 11.11, -0.03, 33.76),
-    (-20.13, "obround", 24.20, 22.99, 8.71, -0.00, 33.65),
-    (-18.13, "obround", 23.04, 25.11, 8.70, -0.00, 35.01),
-    (-15.13, "obround", 23.80, 23.62, 9.08, 0.00, 34.72),
-    (-13.13, "obround", 24.19, 17.61, 8.13, -0.00, 32.23),
-    (-11.13, "obround", 23.80, 11.60, 6.18, 0.00, 29.74),
-    (-9.13, "roundrect", 23.80, 7.14, 6.53, 0.00, 26.47),
-]
+# Chamber figures from `cad cavity` stations (t behind fan face along -N,
+# in the fan frame). The bell's face station (-33.30) is extrapolated from
+# the bore probe (r 17.84 at t=31) and the measured taper (-0.55 r/mm):
+# the loft must reach past the face. The outlet's first station is the
+# bell's last circle restated as a roundrect (w=h=2r, corner_r=r) so one
+# loft carries the transition.
+BELL = declare(
+    "teardrop on drifting path", section="circle",
+    t=(-33.30, -23.13), stations=11,
+    r=[knots((-33.30, 18.95), (-32.13, 17.55)), bow((-32.130, 17.550), (-29.450, 16.915), (-27.130, 15.340)), knots((-27.13, 15.34), (-23.13, 12.96))],  # dev 0.30
+    cu=const(0.00),  # dev 0.03
+    cv=knots((-33.30, 35.95), (-32.13, 36.12), (-26.13, 35.05), (-23.13, 34.12)),  # dev 0.14
+)
+
+OUTLET = declare(
+    "wedge loft on drifting path", section="roundrect",
+    t=(-23.13, -9.13), stations=8,
+    w=knots((-23.13, 25.92), (-22.13, 25.75), (-18.13, 23.04), (-13.13, 24.19), (-9.13, 23.80)),  # dev 0.20
+    h=knots((-23.13, 25.92), (-22.13, 24.24), (-20.13, 22.99), (-18.13, 25.11), (-15.13, 23.62), (-11.13, 11.60), (-9.13, 7.14)),
+    corner_r=knots((-23.13, 12.96), (-22.13, 11.11), (-20.13, 8.71), (-15.13, 9.08), (-13.13, 8.13), (-11.13, 6.18), (-9.13, 6.53)),  # dev 0.16
+    cu=const(0.00),  # dev 0.03
+    cv=knots((-23.13, 34.12), (-22.13, 33.76), (-20.13, 33.65), (-18.13, 35.01), (-15.13, 34.72), (-11.13, 29.74), (-9.13, 26.47)),
+)
 
 # Rear column strips (plan z=40, LOOP1): inner face 12.42 behind y=21.41,
 # step to 13.50 — carved OUT of the arch cutter so the material stays.
@@ -237,14 +236,17 @@ GUT_ISLAND0 = declare(
     cv=[bow((-32.130, 35.270), (-29.632, 35.589), (-27.130, 35.110)), knots((-27.13, 35.11), (-24.13, 34.93), (-23.13, 34.04)), bow((-23.130, 34.040), (-20.141, 35.022), (-17.130, 34.110))],  # dev 0.17
 )
 
+# mirror-folded master of both crossbar arms (pair dev <= 0.05 across all
+# five columns — the kit's designer mirrored them; curves are the two
+# tracks' average under that constraint)
 GUT_BAR1 = declare(
     "sculpted vane on drifting path", section="roundrect",
     t=(-32.13, -13.13), stations=20,
-    w=[knots((-32.13, 6.19), (-31.13, 7.41)), bow((-31.130, 7.410), (-26.540, 7.152), (-22.130, 8.530)), knots((-22.13, 8.53), (-17.13, 9.58), (-16.13, 8.83), (-15.13, 5.35), (-13.13, 2.23))],  # dev 0.35
-    h=[knots((-32.13, 3.25), (-29.13, 2.10), (-25.13, 2.12), (-24.13, 2.31), (-23.13, 2.05)), bow((-23.130, 2.050), (-21.106, 2.794), (-19.130, 1.860)), knots((-19.13, 1.86), (-13.13, 1.70))],  # dev 0.19
-    corner_r=[bow((-32.130, 1.580), (-26.647, 0.911), (-21.130, 1.330)), knots((-21.13, 1.33), (-17.13, 0.80), (-13.13, 0.80))],  # dev 0.18
-    cu=[bow((-32.130, -13.600), (-28.378, -12.715), (-25.130, -10.530)), bow((-25.130, -10.530), (-21.330, -8.151), (-17.130, -6.600)), knots((-17.13, -6.60), (-16.13, -6.88), (-15.13, -8.62), (-13.13, -10.44))],  # dev 0.30
-    cv=[knots((-32.13, 35.82), (-31.13, 36.09), (-29.13, 35.39), (-23.13, 34.97)), bow((-23.130, 34.970), (-21.251, 34.064), (-19.130, 34.200)), knots((-19.13, 34.20), (-14.13, 34.45), (-13.13, 34.81))],  # dev 0.16
+    w=[knots((-32.13, 6.19), (-31.18, 7.35)), bow((-31.180, 7.349), (-25.856, 7.284), (-20.730, 8.830)), knots((-20.73, 8.83), (-16.93, 9.39), (-15.98, 8.22), (-15.03, 5.19), (-13.13, 2.23))],  # dev 0.18
+    h=[bow((-32.130, 3.250), (-26.497, 1.998), (-20.730, 2.734)), bow((-20.730, 2.734), (-17.503, 1.681), (-14.080, 1.713)), knots((-14.08, 1.71), (-13.13, 1.70))],  # dev 0.20
+    corner_r=[bow((-32.130, 1.580), (-26.448, 0.910), (-20.730, 1.247)), knots((-20.73, 1.25), (-15.03, 0.80), (-13.13, 0.80))],  # dev 0.17
+    cu=[bow((-32.130, -13.600), (-27.500, -12.261), (-23.580, -9.397)), knots((-23.58, -9.40), (-18.83, -7.11)), bow((-18.830, -7.106), (-16.531, -6.848), (-15.030, -8.588)), knots((-15.03, -8.59), (-13.13, -10.44))],  # dev 0.22
+    cv=[knots((-32.13, 35.82), (-31.18, 36.08), (-28.33, 35.33)), bow((-28.330, 35.334), (-24.458, 35.072), (-20.730, 33.998)), knots((-20.73, 34.00), (-14.08, 34.47), (-13.13, 34.81))],  # dev 0.14
 )
 
 GUT_BAR2 = declare(
@@ -257,15 +259,7 @@ GUT_BAR2 = declare(
     cv=[bow((-32.130, 49.850), (-26.387, 47.383), (-21.130, 43.950)), knots((-21.13, 43.95), (-19.13, 43.12))],  # dev 0.25
 )
 
-GUT_BAR3 = declare(
-    "sculpted vane on drifting path", section="roundrect",
-    t=(-32.13, -13.13), stations=20,
-    w=[knots((-32.13, 6.19), (-31.13, 7.41)), bow((-31.130, 7.410), (-27.085, 7.098), (-23.130, 8.100)), knots((-23.13, 8.10), (-20.13, 9.02), (-17.13, 9.53), (-16.13, 8.63), (-15.13, 5.35), (-13.13, 2.23))],  # dev 0.16
-    h=[knots((-32.13, 3.25), (-29.13, 2.10), (-23.13, 2.05)), bow((-23.130, 2.050), (-21.067, 2.764), (-19.130, 1.710)), knots((-19.13, 1.71), (-13.13, 1.70))],  # dev 0.15
-    corner_r=[bow((-32.130, 1.580), (-26.649, 0.905), (-21.130, 1.280)), knots((-21.13, 1.28), (-18.13, 0.81), (-13.13, 0.80))],  # dev 0.16
-    cu=[bow((-32.130, 13.600), (-28.367, 12.701), (-25.130, 10.480)), bow((-25.130, 10.480), (-21.338, 8.108), (-17.130, 6.630)), knots((-17.13, 6.63), (-16.13, 6.98), (-14.13, 9.68), (-13.13, 10.44))],  # dev 0.29
-    cv=[knots((-32.13, 35.82), (-31.13, 36.09), (-29.13, 35.39), (-23.13, 34.97)), bow((-23.130, 34.970), (-21.247, 34.056), (-19.130, 34.280)), knots((-19.13, 34.28), (-14.13, 34.45), (-13.13, 34.81))],  # dev 0.19
-)
+GUT_BAR3 = GUT_BAR1.mirror("u")
 
 GUT_BAR4 = declare(
     "wedge loft on drifting path", section="roundrect",
@@ -285,36 +279,26 @@ def _prism_yz(pts, x0, x1):
             .polyline(pts).close().extrude(x1 - x0))
 
 
-def _station_wire(st):
-    """One chamber station as a wire in the fan frame."""
-    # station t is along the cavity march axis (-N): negate for the fan frame
-    if st[1] == "circle":
-        _, _, r, cu, cv = st
-        return cq.Wire.makeCircle(r, _fan(cu, cv, -st[0]), _N)
-    _, _, w, h, rc, cu, cv = st
-    rc = min(rc, min(w, h) / 2 - 0.05)
-    plane = cq.Plane(origin=_fan(cu, cv, -st[0]), xDir=_U, normal=_N)
-    return (cq.Workplane(plane)
-            .rect(w - 2 * rc, h - 2 * rc).offset2D(rc).val())
-
-
 def _chamber(p: Params):
-    """The duct as one hollow: bell loft (circles) + outlet loft (obrounds),
+    """The duct as one hollow: BELL chained into OUTLET as a single
+    loft (a kissing-face union of two lofts exports non-watertight),
     then extended to the rear cap plane the cavity was closed at (y=2.1)."""
-    circles = [_station_wire(s) for s in STATIONS if s[1] == "circle"]
-    rects = [_station_wire(s) for s in STATIONS if s[1] != "circle"]
-    bell = cq.Solid.makeLoft(circles, True)
-    outlet = cq.Solid.makeLoft([circles[-1]] + rects, True)
-    # push the mouth through to the cap plane so the chamber meets the arch;
-    # use the second-to-last obround — the tail station is end-filter shrunk,
-    # and the kit's exit mouth is ~h 11 (station -11.13) not h 7
-    last = STATIONS[-3]
-    plane = cq.Plane(origin=_fan(last[5], last[6], -last[0]), xDir=_U, normal=_N)
-    rc = min(last[4], min(last[2], last[3]) / 2 - 0.05)
+    duct = build_chain([BELL, OUTLET], u=_U, v=_V, n=_N * -1.0)
+    # push the mouth through to the cap plane so the chamber meets the
+    # arch; sample the outlet at t=-11.13 — the tail station is end-filter
+    # shrunk, and the kit's exit mouth is ~h 11 there, not h 7
+    m = {k: c.value(-11.13) for k, c in OUTLET.curves.items()}
+    # the mouth's flat sides must nest INSIDE the duct loft: w from the
+    # narrowest station over the mouth's span (-9.13, an exact knot) — a
+    # 0.1mm poke-out here left sliver wedges the booleans couldn't heal
+    # (surfaced as a non-watertight 0.02 tessellation, x=12.0 seam)
+    m["w"] = OUTLET.curves["w"].value(-9.13)
+    plane = cq.Plane(origin=_fan(m["cu"], m["cv"], 11.13), xDir=_U, normal=_N)
+    rc = min(m["corner_r"], min(m["w"], m["h"]) / 2 - 0.05)
     mouth = (cq.Workplane(plane)
-             .rect(last[2] - 2 * rc, last[3] - 2 * rc).offset2D(rc)
+             .rect(m["w"] - 2 * rc, m["h"] - 2 * rc).offset2D(rc)
              .extrude(-9.0))
-    return cq.Workplane(obj=bell).union(cq.Workplane(obj=outlet)).union(mouth)
+    return cq.Workplane(obj=duct).union(mouth)
 
 
 def _arch(p: Params):
