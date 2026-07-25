@@ -144,11 +144,14 @@ conclusion; extend the tables with care and cite what you add.
 - Shelf/wide-web guts: wall-to-wall strips merge with the blade into
   T-webs; thickness decomposition can't split them — needs ORIENTED
   web decomposition. (~2k mm³ of the blind rebuild's remaining MISSING.)
-- Figures next rungs: symmetry/datum folding (mirrored arms → one ×
-  mirror; centers "ride the spine"), relations (bar span = bell_r −
-  core_r). Figure.build()/declare()/emit() shipped — parts declare
-  figures now; the chamber STATIONS table is the next conversion
-  candidate (two figures: bell + outlet ramp).
+- Figures next rungs: relations (bar span = bell_r − core_r; needs a
+  design conversation — declarations are plain Python so MANUAL
+  relations already work as expressions, it's auto-DETECTION that
+  wants a definition of "real relation"), and centers "ride the
+  spine" (datum folding). Shipped: declare/emit/build, mirror
+  folding (fold_mirrors averages a pair under the mirror constraint;
+  `.mirror("u")` in emitted source), build_chain (bell→outlet as one
+  loft — kissing-face unions of separate lofts export non-watertight).
 - Interior accuracy: spine-first stations (re-slice ⊥ the fitted
   centerline) + mesh-metrology (voxel cavity as MASK, original facets
   as truth); MIN_WALL probe → auto backstop capsules ("pimples" are
