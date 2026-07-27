@@ -1,0 +1,89 @@
+# Pixel Fold Standby Dock — Design Spec
+
+**Date:** 2026-07-27
+**Status:** Approved design → scaffold + full figure remodel
+
+## Purpose
+
+Remix the iPhone 14 Pro Max StandBy clock dock into a dock that holds and
+charges an **unfolded Google Pixel 10 Pro Fold** via a **Jsaux 15 W magnetic
+Qi2 puck**. Keep the donor's sculpted body and stance; replace the entire
+phone interface.
+
+This is a **full figure remodel** (George's call, over the faster
+plane-and-graft): rebuild the donor as a parametric CadQuery program per
+`docs/remodel-process.md` stages 0–5, then cut the new Fold interface as
+documented remix decisions. Process > part.
+
+## Division of labor
+
+- **Claude (scaffold + tutor):** reference conversion, scaffold package,
+  pre-measured facts, coaching through the stage loop, code review.
+- **George (modeler):** all geometry — figures, Params, `build()` — with
+  live coaching. He drives.
+
+## Source references
+
+| Asset | Where | Notes |
+|---|---|---|
+| `references/iphone_standby_dock.stl` | this repo | Donor, converted from `iPhoneStandbyModeDock-iPhone14ProMaxUPDATED.3mf` (27 938 tris, watertight, 169 × 90 × 153) |
+| Allison F "Pixel 10 Pro Fold Charging Stand" | `~/Documents/3D Printing/Models/pixel10fold_charging_stand/` | Evidence only (CC BY-NC): proves the puck-on-one-half + spacer-pad-on-the-other layout works on the real phone |
+
+## The donor (from orthographic survey, to be confirmed in stages 0–1)
+
+Sculpted slab 169 × 90 × 153: flat rounded back, reclined phone face
+(~60° from horizontal — measure exactly), Ø≈56 blind MagSafe recess,
+stadium-shaped relief channel down the front face, cable exit bottom
+right, two small side pockets. Magnet-only retention, no chin.
+
+## What changes for the Fold (the remix decisions)
+
+1. **Face backs a 155.2 × 150.4 × 5.2 mm phone** (unfolded, landscape-ish,
+   hinge vertical). Donor face carries the 150.4 width; phone rides
+   slightly proud of the top edge — accepted.
+2. **Puck pocket moves off-center.** The Fold's Qi2 coil + Pixelsnap ring
+   sit in ONE half of the unfolded body: nominal offset **37.6 mm**
+   horizontally from the phone centerline, **77.6 mm** up from the bottom
+   edge (center of that half). Both are Params, calibrated against the
+   real phone (snap phone to bare puck, measure edge distances).
+3. **Phone floats on puck + spacer pad.** Puck face sits proud of the
+   dock face by `float_h` (≥ camera-bar height, ~3 mm — measure); a flat
+   spacer pad on the other half matches that height so the phone lies
+   flat and the camera bar hangs free. This is Allison F's proven layout.
+4. **Chin shelf, optional Param, default ON.** Pixelsnap magnets are
+   weaker than MagSafe and the phone is 258 g; a small lip under the
+   bottom edge takes the gravity load.
+5. **Pocket sized for the Jsaux puck:** nominal Ø56 × 5.8 — measure the
+   actual puck with calipers, add clearance Param. Cable routes through
+   the body to the donor's existing bottom-right exit.
+6. **iPhone-specific features deleted:** MagSafe recess, and (decide
+   during remodel) the stadium front channel — keep it only if it earns
+   its place in the new face.
+
+## Params (calibration list — caliper + phone-on-puck before stage 3 ends)
+
+| Param | Nominal | Source |
+|---|---|---|
+| `phone_w`, `phone_h`, `phone_t` | 150.4, 155.2, 5.2 | Google spec |
+| `coil_dx` (from centerline) | 37.6 | calibrate on phone |
+| `coil_dy` (from bottom edge) | 77.6 | calibrate on phone |
+| `puck_d`, `puck_t` | 56.0, 5.8 | caliper the Jsaux puck |
+| `puck_clear` | 0.3 | fit test |
+| `float_h` (puck proud of face) | 3.0 | ≥ camera-bar height — caliper |
+| `cam_bar_h` | ~2.5 | caliper |
+| `chin_lip`, `chin_depth` | 8, 6.5 | phone_t + rubber margin |
+| `recline_deg` | ~60 | measure donor in stage 1 |
+
+## Verification
+
+Stages 4–5 of `docs/remodel-process.md`: `cad verify`, `cad diff`,
+`cad polyview --diff` against the donor for the preserved body; the new
+interface is checked by `interfaces.py` reqs (pocket dims, coil position,
+float clearance) and ultimately a print + phone-on-dock test. Remix
+discrepancies vs the donor stay documented next to the code.
+
+## Out of scope (YAGNI)
+
+- Folded-phone charging pose (unfolded only — decided).
+- Mesh-boolean kitbash of the donor (rejected in favor of full remodel).
+- AOD/StandBy software config on the phone.
