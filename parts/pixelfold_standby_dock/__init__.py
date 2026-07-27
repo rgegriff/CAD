@@ -44,8 +44,24 @@ _UV = {"X": ((0, 1, 0), (0, 0, 1)), "Y": ((1, 0, 0), (0, 0, 1)), "Z": ((1, 0, 0)
 
 @dataclass
 class Params:
-    # Rename these as you learn what each group is FOR (see features.md).
-    pass
+    # -- phone interface (nominals from the 2026-07-27 spec; CALIBRATE the
+    #    marked ones with calipers + phone-on-bare-puck before trusting a
+    #    print) --
+    phone_w: float = 150.4  # unfolded width, hinge vertical
+    phone_h: float = 155.2  # unfolded height
+    phone_t: float = 5.2  # unfolded thickness
+    coil_dx: float = 37.6  # coil center off phone centerline — CALIBRATE
+    coil_dy: float = 77.6  # coil center above phone bottom edge — CALIBRATE
+    puck_d: float = 56.0  # Jsaux puck diameter — CALIBRATE
+    puck_t: float = 5.8  # Jsaux puck thickness — CALIBRATE
+    puck_clear: float = 0.3  # pocket radial clearance — fit test
+    float_h: float = 3.0  # puck face proud of dock face; >= cam_bar_h
+    cam_bar_h: float = 2.5  # camera bar height — CALIBRATE
+    chin_lip: float = 8.0  # chin height up the phone face
+    chin_depth: float = 6.5  # chin shelf depth; > phone_t + rubber margin
+    # -- body remodel (grows as figures are recovered; rename as you learn
+    #    what each group is FOR — see features.md) --
+    recline_deg: float = 60.0  # face recline from horizontal — drift probe; confirm
 
 
 def _holes(p: Params) -> list[cq.Solid]:
@@ -96,6 +112,25 @@ def _slots(p: Params) -> list[cq.Solid]:
 def _body(p: Params) -> cq.Workplane:
     # TODO: model the body. Envelope from the reference: x -84.49..84.49, y -45.05..45.05, z -0.00..153.07.
     raise NotImplementedError("model _body() for pixelfold_standby_dock")
+
+
+def interface_features(p: Params) -> tuple[list[cq.Solid], list[cq.Solid]]:
+    """The phone/puck interface, in FACE-LOCAL coordinates: the XY plane is
+    the phone-contact plane (z=0, +z toward the phone), origin on the phone
+    CENTERLINE (x=0) at the phone's BOTTOM edge (y=0). Two consumers build
+    from this — the dock's reclined face and the pixelfold_fit_frame
+    coupon — so the flat fit-test print exercises the exact solids that
+    land on the dock.
+
+    Returns (additions, cuts):
+      additions — solids unioned onto the face: the puck ring standing
+        proud by float_h, the spacer pad on the other half at the same
+        height, the chin shelf at y=0.
+      cuts — solids cut after the unions: the puck bore
+        (puck_d + 2*puck_clear, puck_t deep), the cable slot, and camera
+        bar relief if float_h alone doesn't clear cam_bar_h.
+    """
+    raise NotImplementedError("model interface_features() for pixelfold_standby_dock")
 
 
 def build(p: Params | None = None) -> cq.Workplane:

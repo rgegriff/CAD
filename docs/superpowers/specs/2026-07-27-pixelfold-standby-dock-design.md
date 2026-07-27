@@ -74,6 +74,22 @@ right, two small side pockets. Magnet-only retention, no chin.
 | `chin_lip`, `chin_depth` | 8, 6.5 | phone_t + rubber margin |
 | `recline_deg` | ~60 | measure donor in stage 1 |
 
+## Fit-test coupon: `parts/pixelfold_fit_frame`
+
+The "switch" for a puck/phone-frame-only test print is a sibling part,
+not a build flag — the registry treats any subpackage with `build()` as
+a part, so `cad show|build pixelfold_fit_frame` works first-class.
+
+The contract that makes the test honest:
+`pixelfold_standby_dock.interface_features(p)` returns the interface
+solids (puck ring, spacer pad, chin — plus the bores/slots to cut) in
+**face-local coordinates** (XY = phone-contact plane, origin at phone
+centerline × bottom edge, +z toward the phone). The coupon unions them
+onto a flat plate; the dock lands the *same* solids on the reclined
+face. One modeled function, two consumers — the flat print validates
+exactly what ships. Coupon plumbing (plate + booleans) is scaffolded;
+it springs to life when `interface_features()` is modeled.
+
 ## Verification
 
 Stages 4–5 of `docs/remodel-process.md`: `cad verify`, `cad diff`,
