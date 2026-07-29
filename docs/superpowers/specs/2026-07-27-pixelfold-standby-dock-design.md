@@ -47,9 +47,15 @@ right, two small side pockets. Magnet-only retention, no chin.
    edge (center of that half). Both are Params, calibrated against the
    real phone (snap phone to bare puck, measure edge distances).
 3. **Phone floats on puck + spacer pad.** Puck face sits proud of the
-   dock face by `float_h` (≥ camera-bar height, ~3 mm — measure); a flat
-   spacer pad on the other half matches that height so the phone lies
-   flat and the camera bar hangs free. This is Allison F's proven layout.
+   dock face by `float_h`; a flat spacer pad on the other half matches
+   that height so the payload lies flat. This is Allison F's proven
+   layout, generalized: the payload is the phone IN ITS CASE, and its
+   back carries **keep-outs** — the camera bar and the case's
+   hinge-cover strip (covers the hinge closed, sits proud on the back
+   unfolded). Nothing touches a keep-out: contact footprints avoid them
+   in x-y, and `float_h = max(keep-out heights) + margin` in z. Raising
+   `float_h` is electrically free (the puck meets the case back
+   regardless), so relief cuts are a fallback, not the default.
 4. **Chin shelf, optional Param, default ON.** Pixelsnap magnets are
    weaker than MagSafe and the phone is 258 g; a small lip under the
    bottom edge takes the gravity load.
@@ -64,14 +70,15 @@ right, two small side pockets. Magnet-only retention, no chin.
 
 | Param | Nominal | Source |
 |---|---|---|
-| `phone_w`, `phone_h`, `phone_t` | 150.4, 155.2, 5.2 | Google spec |
+| `phone_w`, `phone_h`, `phone_t` | 150.4, 155.2, 5.2 (naked) | remeasure CASED — payload = phone in case |
 | `coil_dx` (from centerline) | 37.6 | calibrate on phone |
 | `coil_dy` (from bottom edge) | 77.6 | calibrate on phone |
 | `puck_d`, `puck_t` | 56.0, 5.8 | caliper the Jsaux puck |
 | `puck_clear` | 0.3 | fit test |
-| `float_h` (puck proud of face) | 3.0 | ≥ camera-bar height — caliper |
-| `cam_bar_h` | ~2.5 | caliper |
-| `chin_lip`, `chin_depth` | 8, 6.5 | phone_t + rubber margin |
+| `cam_bar_h` (proud of case back) | ~2.5 | caliper, in case |
+| `hinge_cover_dx`, `_w`, `_h` | 0, ~22, ~2 | caliper the case's hinge-cover strip, unfolded |
+| `float_h` (puck proud of face) | 3.0 | = max(cam_bar_h, hinge_cover_h) + margin |
+| `chin_lip`, `chin_depth` | 8, 10 | chin_depth = float_h + phone_t + ~1.5 catch |
 | `recline_deg` | ~60 | measure donor in stage 1 |
 
 ## Fit-test coupon: `parts/pixelfold_fit_frame`

@@ -44,21 +44,28 @@ _UV = {"X": ((0, 1, 0), (0, 0, 1)), "Y": ((1, 0, 0), (0, 0, 1)), "Z": ((1, 0, 0)
 
 @dataclass
 class Params:
-    # -- phone interface (nominals from the 2026-07-27 spec; CALIBRATE the
-    #    marked ones with calipers + phone-on-bare-puck before trusting a
-    #    print) --
-    phone_w: float = 150.4  # unfolded width, hinge vertical
-    phone_h: float = 155.2  # unfolded height
-    phone_t: float = 5.2  # unfolded thickness
+    # -- payload = phone IN ITS CASE, unfolded. All contact dims are cased
+    #    dims (nominals below are the naked-phone spec: REMEASURE CASED).
+    #    CALIBRATE the marked ones with calipers + phone-on-bare-puck
+    #    before trusting a print. --
+    phone_w: float = 150.4  # unfolded width, hinge vertical — MEASURE CASED
+    phone_h: float = 155.2  # unfolded height — MEASURE CASED
+    phone_t: float = 5.2  # unfolded thickness — MEASURE CASED
     coil_dx: float = 37.6  # coil center off phone centerline — CALIBRATE
     coil_dy: float = 77.6  # coil center above phone bottom edge — CALIBRATE
     puck_d: float = 56.0  # Jsaux puck diameter — CALIBRATE
     puck_t: float = 5.8  # Jsaux puck thickness — CALIBRATE
     puck_clear: float = 0.3  # pocket radial clearance — fit test
-    float_h: float = 3.0  # puck face proud of dock face; >= cam_bar_h
-    cam_bar_h: float = 2.5  # camera bar height — CALIBRATE
+    # -- back keep-outs: raised things on the payload back that nothing may
+    #    touch. float_h must exceed every *_h below (+ margin), or that
+    #    keep-out gets a relief cut. --
+    cam_bar_h: float = 2.5  # camera bar proud of CASE back — MEASURE
+    hinge_cover_dx: float = 0.0  # hinge-cover strip center off hinge line — MEASURE which half it parks on unfolded
+    hinge_cover_w: float = 22.0  # hinge-cover strip width — MEASURE
+    hinge_cover_h: float = 2.0  # hinge-cover proud of case back — MEASURE
+    float_h: float = 3.0  # puck face proud of dock face; >= max(keep-out h) + margin. Electrically free — puck touches the case back regardless.
     chin_lip: float = 8.0  # chin height up the phone face
-    chin_depth: float = 6.5  # chin shelf depth; > phone_t + rubber margin
+    chin_depth: float = 10.0  # chin shelf reach; derive: float_h + phone_t + ~1.5 catch margin
     # -- body remodel (grows as figures are recovered; rename as you learn
     #    what each group is FOR — see features.md) --
     recline_deg: float = 60.0  # face recline from horizontal — drift probe; confirm
@@ -127,8 +134,13 @@ def interface_features(p: Params) -> tuple[list[cq.Solid], list[cq.Solid]]:
         proud by float_h, the spacer pad on the other half at the same
         height, the chin shelf at y=0.
       cuts — solids cut after the unions: the puck bore
-        (puck_d + 2*puck_clear, puck_t deep), the cable slot, and camera
-        bar relief if float_h alone doesn't clear cam_bar_h.
+        (puck_d + 2*puck_clear, puck_t deep), the cable slot, and reliefs
+        only where float_h alone doesn't clear a back keep-out (camera
+        bar, case hinge-cover strip).
+
+    Keep-outs (cam bar, hinge cover) are regions of the payload back that
+    nothing may touch: contact footprints (spacer pad!) must avoid them
+    in x-y, and float_h must exceed their heights in z.
     """
     raise NotImplementedError("model interface_features() for pixelfold_standby_dock")
 
