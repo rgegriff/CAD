@@ -38,3 +38,12 @@ testpaths = ["parts", "cadlib"]
 
 [tool.ruff]
 line-length = 100
+
+[tool.pyright]
+# Pin to the canonical uv .venv — NOT the pyenv `cadquery` env that
+# .python-version auto-activates (it lacks polyscope etc; see memory).
+venvPath = "."
+venv = ".venv"
+# basedpyright defaults to "recommended" (strict+); cadquery's loose
+# annotations make that all noise. Standard = stock pyright behavior.
+typeCheckingMode = "standard"
