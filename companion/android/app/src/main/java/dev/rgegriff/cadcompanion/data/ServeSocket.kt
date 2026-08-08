@@ -13,10 +13,9 @@ import java.util.Timer
 import kotlin.concurrent.schedule
 
 class ServeSocket(baseUrl: String, private val client: OkHttpClient = OkHttpClient()) {
-    private val wsUrl = baseUrl.trimEnd('/')
-        .replaceFirst("http", "ws") + "/ws"   // http→ws, https→wss
+    private val wsUrl = baseUrl.trimEnd('/').replaceFirst("http", "ws") + "/ws"
 
-    private val _events = MutableSharedFlow<ServeEvent>(extraBufferCapacity = 16)
+    private val _events = MutableSharedFlow<ServeEvent>(replay = 1, extraBufferCapacity = 16)
     val events: SharedFlow<ServeEvent> = _events
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected
@@ -24,26 +23,34 @@ class ServeSocket(baseUrl: String, private val client: OkHttpClient = OkHttpClie
     private var socket: WebSocket? = null
     private var started = false
     private var backoffMs = 1_000L
+    private var generation = 0
+    private val timer = Timer("serve-socket-retry", true)  // one daemon thread, gen-gated tasks
 
+    @Synchronized
     fun start() {
         started = true
-        connect()
+        generation++
+        backoffMs = 1_000L
+        connect(generation)
     }
 
+    @Synchronized
     fun stop() {
         started = false
+        generation++  // invalidates any scheduled retry
         socket?.close(1000, null)
         socket = null
         _connected.value = false
     }
 
-    private fun connect() {
-        if (!started) return
+    @Synchronized
+    private fun connect(gen: Int) {
+        if (!started || gen != generation) return
         socket = client.newWebSocket(
             Request.Builder().url(wsUrl).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    backoffMs = 1_000L
+                    synchronized(this@ServeSocket) { backoffMs = 1_000L }
                     _connected.value = true
                 }
 
@@ -54,20 +61,21 @@ class ServeSocket(baseUrl: String, private val client: OkHttpClient = OkHttpClie
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     _connected.value = false
-                    retry()
+                    retry(gen)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     _connected.value = false
-                    retry()
+                    retry(gen)
                 }
             },
         )
     }
 
-    private fun retry() {
-        if (!started) return
-        Timer().schedule(backoffMs) { connect() }
+    @Synchronized
+    private fun retry(gen: Int) {
+        if (!started || gen != generation) return
+        timer.schedule(backoffMs) { connect(gen) }
         backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
     }
 }
