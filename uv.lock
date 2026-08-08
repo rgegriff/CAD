@@ -237,6 +237,7 @@ dependencies = [
     { name = "shapely" },
     { name = "trimesh" },
     { name = "uvicorn" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -261,6 +262,7 @@ requires-dist = [
     { name = "shapely", specifier = ">=2.1.2" },
     { name = "trimesh", specifier = ">=4.12.2" },
     { name = "uvicorn", specifier = ">=0.52.1" },
+    { name = "websockets", specifier = ">=16.0" },
 ]
 
 [package.metadata.requires-dev]

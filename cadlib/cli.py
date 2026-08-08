@@ -176,7 +176,7 @@ def cmd_serve(args) -> int:
 
     async def notify(msg: dict) -> None:
         label = msg.get("event"), msg.get("part")
-        print(f"[serve] {label[0]}: {label[1]}")
+        print(f"[serve] {label[0]}: {label[1]}", flush=True)
         await serve.broadcast(app, msg)
 
     async def pull_loop() -> None:
@@ -189,7 +189,7 @@ def cmd_serve(args) -> int:
                 capture_output=True, text=True,
             )
             if proc.returncode != 0:
-                print(f"[serve] git pull failed: {proc.stderr.strip()}")
+                print(f"[serve] git pull failed: {proc.stderr.strip()}", flush=True)
 
     def _log_crash(task: asyncio.Task) -> None:
         # Background tasks (watch_loop / pull_loop) run for the life of the
@@ -201,7 +201,7 @@ def cmd_serve(args) -> int:
         exc = task.exception()
         if exc is not None:
             tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-            print(f"[serve] task crashed: {tb}")
+            print(f"[serve] task crashed: {tb}", flush=True)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -218,8 +218,25 @@ def cmd_serve(args) -> int:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     app.router.lifespan_context = lifespan
-    print(f"[serve] http://{args.host}:{args.port}  (cache: {cache_dir})")
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+    # Spec: "It binds to the Tailscale interface only; the tailnet is the
+    # security boundary." An explicit --host is used verbatim (no detection).
+    host = args.host
+    if host == "auto":
+        host = "0.0.0.0"
+        try:
+            proc = subprocess.run(
+                ["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                host = proc.stdout.strip().splitlines()[0].strip()
+        except Exception:
+            pass
+        if host == "0.0.0.0":
+            print("[serve] tailscale IP not found — binding 0.0.0.0 (LAN-exposed)", flush=True)
+
+    print(f"[serve] http://{host}:{args.port}  (cache: {cache_dir})", flush=True)
+    uvicorn.run(app, host=host, port=args.port, log_level="warning")
     return 0
 
 
@@ -485,7 +502,12 @@ def main(argv=None) -> int:
     p_watch.set_defaults(func=cmd_watch)
 
     p_serve = sub.add_parser("serve", help="serve parts as GLB for the phone app")
-    p_serve.add_argument("--host", default="0.0.0.0")
+    p_serve.add_argument(
+        "--host", default="auto",
+        help="bind address (default: auto — resolves this machine's Tailscale "
+             "IPv4 via `tailscale ip -4`; falls back to 0.0.0.0 if tailscale "
+             "is unavailable). Pass an explicit address to use it verbatim.",
+    )
     p_serve.add_argument("--port", type=int, default=8788)
     p_serve.add_argument("--pull", action="store_true",
                          help="git pull --ff-only every 60s (homelab mode)")

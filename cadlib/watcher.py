@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 PARTS_ROOT = Path(__file__).resolve().parent.parent / "parts"
+CADLIB_ROOT = Path(__file__).resolve().parent
 _IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+parts\.(\w+)", re.M)
 
 
@@ -25,9 +26,14 @@ def part_dirs(name: str) -> set[Path]:
             continue
         seen.add(n)
         d = PARTS_ROOT / n
-        for f in d.glob("*.py"):
+        for f in d.rglob("*.py"):
             queue.extend(_IMPORT_RE.findall(f.read_text()))
     return {PARTS_ROOT / n for n in seen if (PARTS_ROOT / n).is_dir()}
+
+
+def _dirs_for(name: str) -> set[Path]:
+    """part_dirs(name) plus cadlib/ itself — a cadlib edit invalidates every part."""
+    return part_dirs(name) | {CADLIB_ROOT}
 
 
 def snapshot(dirs: set[Path]) -> dict[Path, float]:
@@ -46,7 +52,7 @@ def stale_parts(cache_dir: Path) -> list[str]:
     out = []
     for name in sorted(registry.discover_parts()):
         glb = cache_dir / f"{name}.glb"
-        snap = snapshot(part_dirs(name))
+        snap = snapshot(_dirs_for(name))
         newest = max(snap.values(), default=0.0)
         if not glb.exists() or glb.stat().st_mtime < newest:
             out.append(name)
@@ -65,20 +71,24 @@ def rebuild(name: str, cache_dir: Path) -> dict:
 
 
 def _scan(name: str) -> dict[Path, float]:
-    """part_dirs() + snapshot() combined — the unit of work to offload to a thread."""
-    return snapshot(part_dirs(name))
+    """_dirs_for() + snapshot() combined — the unit of work to offload to a thread."""
+    return snapshot(_dirs_for(name))
 
 
 async def watch_loop(cache_dir: Path, notify, poll: float = 0.4) -> None:
     """Poll for changes forever; rebuild changed parts and notify()."""
     from . import registry
 
-    for name in await asyncio.to_thread(stale_parts, cache_dir):  # catch up on startup
-        await notify(await asyncio.to_thread(rebuild, name, cache_dir))
-
+    # Baseline BEFORE the startup catch-up: catch-up rebuilds can take minutes,
+    # and a save landing during that window must not be absorbed into "last"
+    # (which would silently miss it once the main loop starts).
     last = {}
     for n in registry.discover_parts():
         last[n] = await asyncio.to_thread(_scan, n)
+
+    for name in await asyncio.to_thread(stale_parts, cache_dir):  # catch up on startup
+        await notify(await asyncio.to_thread(rebuild, name, cache_dir))
+
     while True:
         await asyncio.sleep(poll)
         for name in registry.discover_parts():

@@ -37,7 +37,6 @@ def to_glb_bytes(obj) -> bytes:
         [0, cos_angle, -sin_angle],
         [0, sin_angle, cos_angle],
     ])
-    mesh.apply_transform(np.eye(4))
     mesh.vertices = mesh.vertices @ rotation_matrix.T
 
     # Apply color: toTuple() returns (R, G, B, A) as floats; scale to 0-255
