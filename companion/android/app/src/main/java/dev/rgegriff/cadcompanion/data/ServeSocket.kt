@@ -10,9 +10,13 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.Timer
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.schedule
 
-class ServeSocket(baseUrl: String, private val client: OkHttpClient = OkHttpClient()) {
+class ServeSocket(
+    baseUrl: String,
+    private val client: OkHttpClient = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build(),
+) {
     private val wsUrl = baseUrl.trimEnd('/').replaceFirst("http", "ws") + "/ws"
 
     private val _events = MutableSharedFlow<ServeEvent>(replay = 1, extraBufferCapacity = 16)

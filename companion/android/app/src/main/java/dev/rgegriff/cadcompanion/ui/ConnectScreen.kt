@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
@@ -20,10 +21,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-// George: put your actual tailnet hostnames here.
+// These are the current tailnet names; edit if the serve host changes.
 private val PRESETS = listOf(
-    "desktop" to "http://desktop:8788",
-    "homelab" to "http://homelab:8788",
+    "desktop" to "http://pop-os:8788",
+    "homelab" to "http://mitra-evo:8788",
 )
 
 @Composable
@@ -32,7 +33,7 @@ fun ConnectScreen(onConnect: () -> Unit) {
     var url by remember { mutableStateOf(Prefs.serverUrl(context) ?: PRESETS.first().second) }
 
     Column(
-        Modifier.fillMaxSize().padding(24.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

@@ -2,17 +2,17 @@
 
 ## Architecture
 
-The companion app is an Android Compose client that streams live GLB models from a `cad serve` host over WebSocket, caches fetches locally, and displays them using SceneView for orbit/pan/zoom interaction. The desktop server publishes part updates and error tracebacks to the connected phone, enabling live iteration on geometry without manual APK reinstalls. In dock mode (fullscreen, screen stays on), the viewer runs hands-free in the `pixelfold_standby_dock` for real-time visualization during CAD sessions.
+The companion app is an Android Compose client that connects to a `cad serve` host. The WebSocket connection is notify-only — it carries part-updated and error-traceback events, nothing more — and GLB models themselves are downloaded over HTTP and cached locally. Rendering uses SceneView for orbit/pan/zoom interaction. The desktop server publishes part updates and error tracebacks to the connected phone, enabling live iteration on geometry without manual APK reinstalls. In dock mode (fullscreen, screen stays on), the viewer runs hands-free in the `pixelfold_standby_dock` for real-time visualization during CAD sessions.
 
 ## Setup
 
 ### Wireless Debugging Pairing
 
-For development without a USB cable, enable Wireless debugging on the phone (Settings > Developer options > Wireless debugging). The phone displays an IP:port and pairing code:
+For development without a USB cable, enable Wireless debugging on the phone (Settings > Developer options > Wireless debugging). Tap "Pair device with pairing code" to get a pairing IP:port and a 6-digit code — that port is *not* the same one shown on the main Wireless debugging screen, which is what `adb connect` uses:
 ```bash
-adb pair <IP>:<PORT>
+adb pair <IP>:<PAIRING_PORT>
 # Enter the pairing code from the phone when prompted
-adb connect <IP>:<PORT>
+adb connect <IP>:<CONNECT_PORT>
 ```
 
 ### Running the Server
@@ -22,7 +22,7 @@ adb connect <IP>:<PORT>
 cd /path/to/cadquery/project
 cad serve
 ```
-The app connects to `localhost` (or `127.0.0.1`) on port 8788 by default. `cad serve` watches all parts automatically. For remote testing, edit `ConnectScreen.kt` PRESETS to add your real tailnet hostnames.
+The app's preset servers (`ConnectScreen.kt` PRESETS) are `http://pop-os:8788` (desktop) and `http://mitra-evo:8788` (homelab). `cad serve` binds its Tailscale IP by default, so the phone needs Tailscale active to reach it. `cad serve` watches all parts automatically.
 
 **Homelab (across network):**
 ```bash

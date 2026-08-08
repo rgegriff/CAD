@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.rgegriff.cadcompanion.data.CadApi
 import dev.rgegriff.cadcompanion.data.GlbCache
 import dev.rgegriff.cadcompanion.data.ServeSocket
@@ -56,7 +60,7 @@ fun ViewerScreen(part: String) {
     var status by remember { mutableStateOf<String?>("loading…") }
     var traceback by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
-    var dock by remember { mutableStateOf(false) }
+    var dock by rememberSaveable { mutableStateOf(false) }
     val socket = remember { ServeSocket(Prefs.serverUrl(context)!!) }
     val connected by socket.connected.collectAsState()
 
@@ -64,8 +68,10 @@ fun ViewerScreen(part: String) {
         view.keepScreenOn = dock
         val window = (view.context as android.app.Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        if (dock) controller.hide(WindowInsetsCompat.Type.systemBars())
-        else controller.show(WindowInsetsCompat.Type.systemBars())
+        if (dock) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else controller.show(WindowInsetsCompat.Type.systemBars())
         onDispose {
             view.keepScreenOn = false
             controller.show(WindowInsetsCompat.Type.systemBars())
@@ -102,6 +108,7 @@ fun ViewerScreen(part: String) {
         }
         runCatching {
             val instance = modelLoader.createModelInstance(ByteBuffer.wrap(bytes))
+            childNodes.filterIsInstance<ModelNode>().forEach { it.destroy() }  // release prior model's Filament entity
             childNodes.clear()
             childNodes += ModelNode(
                 modelInstance = instance,
@@ -124,19 +131,21 @@ fun ViewerScreen(part: String) {
         Text(
             "⛶",
             Modifier.align(Alignment.TopStart)
+                .statusBarsPadding()
                 .padding(8.dp)
                 .clickable { dock = !dock },
         )
         if (!dock || !connected) {
             Text(
                 if (connected) "live" else "reconnecting…",
-                Modifier.align(Alignment.TopEnd).padding(8.dp),
+                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
             )
         }
         traceback?.let {
             Text(
                 it,
                 Modifier.align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .fillMaxWidth().heightIn(max = 240.dp)
                     .verticalScroll(rememberScrollState())
                     .background(MaterialTheme.colorScheme.errorContainer)
