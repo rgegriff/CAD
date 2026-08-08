@@ -7,9 +7,18 @@ import time
 from cadlib import watcher
 
 
-def test_part_dirs_follows_imports():
-    dirs = watcher.part_dirs("mk3s_motor_plate")
-    assert watcher.PARTS_ROOT / "mk3s_motor_plate" in dirs
+def test_part_dirs_follows_imports(tmp_path, monkeypatch):
+    # Self-contained fixture (not a repo part) so this passes on a clean
+    # checkout regardless of which real parts do/don't cross-import.
+    monkeypatch.setattr(watcher, "PARTS_ROOT", tmp_path)
+    (tmp_path / "part_a").mkdir()
+    (tmp_path / "part_a" / "__init__.py").write_text("from parts.part_b import build\n")
+    (tmp_path / "part_b").mkdir()
+    (tmp_path / "part_b" / "__init__.py").write_text("")
+
+    dirs = watcher.part_dirs("part_a")
+
+    assert dirs == {tmp_path / "part_a", tmp_path / "part_b"}
 
 
 def test_stale_parts_flags_missing_glb(tmp_path):

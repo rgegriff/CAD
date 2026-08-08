@@ -64,19 +64,26 @@ def rebuild(name: str, cache_dir: Path) -> dict:
     return {"event": "error", "part": name, "traceback": proc.stderr[-4000:]}
 
 
+def _scan(name: str) -> dict[Path, float]:
+    """part_dirs() + snapshot() combined — the unit of work to offload to a thread."""
+    return snapshot(part_dirs(name))
+
+
 async def watch_loop(cache_dir: Path, notify, poll: float = 0.4) -> None:
     """Poll for changes forever; rebuild changed parts and notify()."""
     from . import registry
 
-    for name in stale_parts(cache_dir):  # catch up on startup
+    for name in await asyncio.to_thread(stale_parts, cache_dir):  # catch up on startup
         await notify(await asyncio.to_thread(rebuild, name, cache_dir))
 
-    last = {n: snapshot(part_dirs(n)) for n in registry.discover_parts()}
+    last = {}
+    for n in registry.discover_parts():
+        last[n] = await asyncio.to_thread(_scan, n)
     while True:
         await asyncio.sleep(poll)
         for name in registry.discover_parts():
-            cur = await asyncio.to_thread(snapshot, part_dirs(name))
+            cur = await asyncio.to_thread(_scan, name)
             if cur != last.get(name):
                 await asyncio.sleep(0.15)  # let the editor finish writing
-                last[name] = await asyncio.to_thread(snapshot, part_dirs(name))
+                last[name] = await asyncio.to_thread(_scan, name)
                 await notify(await asyncio.to_thread(rebuild, name, cache_dir))
