@@ -1,0 +1,61 @@
+"""Export parts to GLB (glTF binary) for the phone companion app.
+
+Runnable as `python -m cadlib.glb <part> <out.glb>` so the serve watcher can
+rebuild in a subprocess — a broken part exits 1 with a traceback on stderr
+instead of taking the server down.
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+import cadquery as cq
+
+DEFAULT_COLOR = cq.Color(0.85, 0.55, 0.18)  # match the viewer's amber-ish default
+
+
+def to_glb_bytes(obj) -> bytes:
+    """Tessellate a Workplane/Shape to GLB bytes."""
+    import trimesh
+
+    # Export to STL and load with trimesh to get a single merged mesh
+    with tempfile.NamedTemporaryFile(suffix=".stl") as tf:
+        asm = cq.Assembly(obj, color=DEFAULT_COLOR)
+        asm.export(tf.name, exportType="STL")
+        mesh = trimesh.load(tf.name, process=True)
+
+    # Apply color and export to GLB
+    mesh.visual.vertex_colors = [int(c * 255) for c in DEFAULT_COLOR.toTuple()] + [255]
+    with tempfile.NamedTemporaryFile(suffix=".glb") as f:
+        mesh.export(f.name, file_type="glb")
+        return Path(f.name).read_bytes()
+
+
+def build_part_glb(name: str, out: Path) -> None:
+    """Import a part, build() it, write GLB atomically to `out`."""
+    from . import registry
+
+    mod = registry.load_part(name)
+    data = to_glb_bytes(mod.build())
+    tmp = out.with_suffix(".glb.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(out)  # atomic: readers never see a half-written GLB
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print("usage: python -m cadlib.glb <part> <out.glb>", file=sys.stderr)
+        return 2
+    try:
+        build_part_glb(argv[0], Path(argv[1]))
+    except Exception:
+        traceback.print_exc()
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
