@@ -25,9 +25,6 @@ fun AppNav() {
     }
 }
 
-// temporary stubs at the bottom of AppNav.kt, replaced in Tasks 5 & 6
-@Composable
-fun PartsScreen(onOpen: (String) -> Unit) { androidx.compose.material3.Text("parts — TODO next task") }
-
+// temporary stub at the bottom of AppNav.kt, replaced in Task 6
 @Composable
 fun ViewerScreen(part: String) { androidx.compose.material3.Text("viewer: $part") }
