@@ -1,6 +1,7 @@
 package dev.rgegriff.cadcompanion.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,9 +23,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.rgegriff.cadcompanion.data.CadApi
 import dev.rgegriff.cadcompanion.data.GlbCache
 import dev.rgegriff.cadcompanion.data.ServeSocket
@@ -42,6 +46,7 @@ private val GLB_MAGIC = byteArrayOf(0x67, 0x6C, 0x54, 0x46)  // "glTF"
 @Composable
 fun ViewerScreen(part: String) {
     val context = LocalContext.current
+    val view = LocalView.current
     val engine = rememberEngine()
     val modelLoader = rememberModelLoader(engine)
     val cameraNode = rememberCameraNode(engine) {
@@ -51,8 +56,18 @@ fun ViewerScreen(part: String) {
     var status by remember { mutableStateOf<String?>("loading…") }
     var traceback by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var dock by remember { mutableStateOf(false) }
     val socket = remember { ServeSocket(Prefs.serverUrl(context)!!) }
     val connected by socket.connected.collectAsState()
+
+    DisposableEffect(dock) {
+        view.keepScreenOn = dock
+        val window = (view.context as android.app.Activity).window
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (dock) controller.hide(WindowInsetsCompat.Type.systemBars())
+        else controller.show(WindowInsetsCompat.Type.systemBars())
+        onDispose { view.keepScreenOn = false }
+    }
 
     LaunchedEffect(part) {
         socket.start()
@@ -104,9 +119,17 @@ fun ViewerScreen(part: String) {
         )
         status?.let { Text(it, Modifier.align(Alignment.Center).padding(16.dp)) }
         Text(
-            if (connected) "live" else "reconnecting…",
-            Modifier.align(Alignment.TopEnd).padding(8.dp),
+            "⛶",
+            Modifier.align(Alignment.TopStart)
+                .padding(8.dp)
+                .clickable { dock = !dock },
         )
+        if (!dock || !connected) {
+            Text(
+                if (connected) "live" else "reconnecting…",
+                Modifier.align(Alignment.TopEnd).padding(8.dp),
+            )
+        }
         traceback?.let {
             Text(
                 it,
