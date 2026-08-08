@@ -24,7 +24,3 @@ fun AppNav() {
         }
     }
 }
-
-// temporary stub at the bottom of AppNav.kt, replaced in Task 6
-@Composable
-fun ViewerScreen(part: String) { androidx.compose.material3.Text("viewer: $part") }
