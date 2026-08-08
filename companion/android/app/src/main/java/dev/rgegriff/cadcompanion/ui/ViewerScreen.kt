@@ -17,13 +17,15 @@ import androidx.compose.ui.unit.dp
 import dev.rgegriff.cadcompanion.data.CadApi
 import dev.rgegriff.cadcompanion.data.GlbCache
 import io.github.sceneview.Scene
+import io.github.sceneview.math.Position
 import io.github.sceneview.node.ModelNode
-import io.github.sceneview.rememberCameraManipulator
 import io.github.sceneview.rememberCameraNode
 import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberModelLoader
 import io.github.sceneview.rememberNodes
 import java.nio.ByteBuffer
+
+private val GLB_MAGIC = byteArrayOf(0x67, 0x6C, 0x54, 0x46)  // "glTF"
 
 @Composable
 fun ViewerScreen(part: String) {
@@ -31,24 +33,37 @@ fun ViewerScreen(part: String) {
     val engine = rememberEngine()
     val modelLoader = rememberModelLoader(engine)
     val cameraNode = rememberCameraNode(engine) {
-        position = io.github.sceneview.math.Position(z = 3.0f)
+        position = Position(z = 3.0f)
     }
     val childNodes = rememberNodes()
     var status by remember { mutableStateOf<String?>("loading…") }
 
     LaunchedEffect(part) {
-        val bytes = runCatching { CadApi(Prefs.serverUrl(context)!!).fetchGlb(part) }
-            .onSuccess { GlbCache.save(context, part, it) }
-            .getOrElse { GlbCache.load(context, part) }
-        if (bytes == null) { status = "unreachable, nothing cached"; return@LaunchedEffect }
-        val instance = modelLoader.createModelInstance(ByteBuffer.wrap(bytes))
-        childNodes.clear()
-        childNodes += ModelNode(
-            modelInstance = instance,
-            scaleToUnits = 2.0f,       // normalize any part size into view
-            centerOrigin = io.github.sceneview.math.Position(0f),
-        )
-        status = null
+        status = "loading…"
+        val fetched = runCatching {
+            CadApi(Prefs.serverUrl(context)!!).fetchGlb(part).also {
+                require(it.size >= 12 && it.copyOfRange(0, 4).contentEquals(GLB_MAGIC)) {
+                    "not a GLB payload (${it.size} bytes)"
+                }
+            }
+        }.onSuccess { bytes ->
+            runCatching { GlbCache.save(context, part, bytes) }  // cache failure never blocks display
+        }.getOrNull()
+        val bytes = fetched ?: runCatching { GlbCache.load(context, part) }.getOrNull()
+        if (bytes == null) {
+            status = "unreachable, nothing cached"
+            return@LaunchedEffect
+        }
+        runCatching {
+            val instance = modelLoader.createModelInstance(ByteBuffer.wrap(bytes))
+            childNodes.clear()
+            childNodes += ModelNode(
+                modelInstance = instance,
+                scaleToUnits = 2.0f,
+                centerOrigin = Position(0f),
+            )
+        }.onSuccess { status = null }
+            .onFailure { status = "failed to load model: ${it.message}" }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -57,7 +72,6 @@ fun ViewerScreen(part: String) {
             engine = engine,
             modelLoader = modelLoader,
             cameraNode = cameraNode,
-            cameraManipulator = rememberCameraManipulator(),
             childNodes = childNodes,
         )
         status?.let { Text(it, Modifier.align(Alignment.Center).padding(16.dp)) }
