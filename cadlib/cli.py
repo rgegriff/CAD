@@ -55,35 +55,26 @@ def cmd_build(args) -> int:
 
 
 def cmd_watch(args) -> int:
-    import re
     import subprocess
     import sys
     import time
+
+    from . import watcher
 
     name = args.name
     registry.load_part(name)  # validate it exists before we start looping
 
     def watched_dirs():
-        # follow `from parts.X ...` / `import parts.X` chains so edits to a
-        # dependency (e.g. the dock behind its fit coupon) also retrigger
-        seen, queue = {name}, [name]
-        while queue:
-            for f in (Path("parts") / queue.pop()).rglob("*.py"):
-                for dep in re.findall(
-                    r"^\s*(?:from|import)\s+parts\.(\w+)", f.read_text(), re.M
-                ):
-                    if dep not in seen and (Path("parts") / dep).is_dir():
-                        seen.add(dep)
-                        queue.append(dep)
-        return [Path("cadlib")] + [Path("parts") / n for n in sorted(seen)]
+        # watcher.part_dirs returns absolute paths; print relative-to-project
+        # paths (as before) when running from the project root.
+        root = watcher.PARTS_ROOT.parent
+        return [Path("cadlib")] + sorted(
+            p.relative_to(root) if p.is_relative_to(root) else p
+            for p in watcher.part_dirs(name)
+        )
 
     def snapshot():
-        return {
-            f: f.stat().st_mtime
-            for d in watched_dirs()
-            for f in d.rglob("*.py")
-            if f.exists()
-        }
+        return watcher.snapshot(set(watched_dirs()))
 
     def run():
         print(f"\n\033[2m--- python -m parts.{name} ---\033[0m")
