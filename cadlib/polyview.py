@@ -19,6 +19,12 @@ never closes. Flags:
                    (adds ~10-30s per rebuild for the proximity query)
     --diff         overlay signed-deviation sites vs the first STL reference
                    (red = added material, blue = missing; cadlib.diff)
+    --overage T    optical A/B review: replica opaque magenta under the
+                   reference, opaque gold and inflated T mm along its
+                   normals — surviving magenta is proud of the reference
+                   by more than T (no z-fighting false patches). The
+                   inverse "under:" pair (missing material) is registered
+                   disabled; flip it on in the structure tree.
     --tol          tessellation tolerance in mm (default 0.1)
 
 Prototype limits: reloads re-import only the part's own package (edit cadlib
@@ -51,6 +57,7 @@ VIEWS_FILE = STATE_DIR / "polyview_views.json"    # named camera bookmarks
 
 GOLD = (0.88, 0.75, 0.25)
 GREY = (0.78, 0.78, 0.80)
+MAGENTA = (1.00, 0.15, 0.85)
 PALETTE = [
     (0.88, 0.31, 0.31), (0.88, 0.50, 0.19), (0.82, 0.25, 0.63),
     (0.94, 0.75, 0.19), (0.19, 0.69, 0.38), (0.19, 0.50, 0.88),
@@ -73,17 +80,48 @@ BLUE = (0.16, 0.42, 0.90)
 
 
 def _build_scene(mod, components: bool, heatmap: bool, tol: float,
-                 diff: bool = False) -> list[dict]:
+                 diff: bool = False, overage: float | None = None) -> list[dict]:
     """Worker-thread half: rebuild the part and tessellate everything."""
     mod = importlib.reload(mod)
     scene = []
 
     obj = mod.build()
     V, F = _to_arrays(obj, tol)
-    part = dict(name="part", V=V, F=F, color=GREY, alpha=1.0)
-    scene.append(part)
 
     refs = [r for r in getattr(mod, "REFERENCES", []) if r.endswith(".stl")]
+
+    if overage is not None and refs:
+        # Optical A/B (George's technique): both meshes OPAQUE, replica in
+        # screaming magenta under an opaque gold reference — anywhere the
+        # replica pokes out reads instantly. The reference is inflated
+        # `overage` mm along vertex normals so coincident surfaces don't
+        # z-fight into false patches: surviving magenta is genuinely proud
+        # by more than the threshold. The inverse pair (missing material:
+        # inflated replica in gold over a magenta reference) is registered
+        # disabled — flip the two "under:" structures on in the tree.
+        import trimesh
+
+        from cadlib.meshops import _stl_as_trimesh
+
+        ref_tm = _stl_as_trimesh(refs[0], center="xy")
+        part_tm = trimesh.Trimesh(V.copy(), F.copy(), process=False)
+
+        def puffed(tm):
+            return np.asarray(tm.vertices) + overage * np.asarray(tm.vertex_normals)
+
+        return [
+            dict(name="over:part", V=V, F=F, color=MAGENTA, alpha=1.0),
+            dict(name=f"over:ref+{overage:g}", V=puffed(ref_tm),
+                 F=np.asarray(ref_tm.faces), color=GOLD, alpha=1.0),
+            dict(name="under:ref", V=np.asarray(ref_tm.vertices),
+                 F=np.asarray(ref_tm.faces), color=MAGENTA, alpha=1.0,
+                 enabled=False),
+            dict(name=f"under:part+{overage:g}", V=puffed(part_tm), F=F,
+                 color=GOLD, alpha=1.0, enabled=False),
+        ]
+
+    part = dict(name="part", V=V, F=F, color=GREY, alpha=1.0)
+    scene.append(part)
     if refs:
         from cadlib.meshops import _stl_as_trimesh
 
@@ -264,7 +302,8 @@ def _views_ui(ps, psim, part: str, views: dict, ui: dict) -> None:
         _save_views(part, views)
 
 
-def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1) -> int:
+def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
+          overage=None) -> int:
     """Open the window on parts.<name> and live-reload it on every save.
 
     Rebuilds run in a SUBPROCESS, not a thread: OCCT booleans and the
@@ -292,6 +331,8 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1) -> in
             cmd.append("--heatmap")
         if diff:
             cmd.append("--diff")
+        if overage is not None:
+            cmd += ["--overage", str(overage)]
         return subprocess.Popen(cmd)
 
     ps.set_program_name(f"cad polyview — {name}")
@@ -304,7 +345,8 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1) -> in
     import polyscope.imgui as psim
 
     t0 = time.time()                         # first build synchronously
-    names = _apply_scene(ps, _build_scene(mod, components, heatmap, tol, diff=diff))
+    names = _apply_scene(ps, _build_scene(mod, components, heatmap, tol,
+                                          diff=diff, overage=overage))
     print(f"built {name} in {time.time() - t0:.1f}s")
 
     views = _load_views(name)
@@ -368,13 +410,14 @@ def _worker_main(argv: list[str]) -> int:
     ap.add_argument("--components", action="store_true")
     ap.add_argument("--heatmap", action="store_true")
     ap.add_argument("--diff", action="store_true")
+    ap.add_argument("--overage", type=float, default=None)
     a = ap.parse_args(argv)
 
     from cadlib import registry
 
     t0 = time.time()
     scene = _build_scene(registry.load_part(a.name), a.components, a.heatmap, a.tol,
-                         diff=a.diff)
+                         diff=a.diff, overage=a.overage)
     Path(a.out).write_bytes(pickle.dumps(scene))
     print(f"rebuilt {a.name} in {time.time() - t0:.1f}s")
     return 0

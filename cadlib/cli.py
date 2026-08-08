@@ -55,18 +55,32 @@ def cmd_build(args) -> int:
 
 
 def cmd_watch(args) -> int:
+    import re
     import subprocess
     import sys
     import time
 
     name = args.name
     registry.load_part(name)  # validate it exists before we start looping
-    watched = [Path("cadlib"), Path("parts") / name]
+
+    def watched_dirs():
+        # follow `from parts.X ...` / `import parts.X` chains so edits to a
+        # dependency (e.g. the dock behind its fit coupon) also retrigger
+        seen, queue = {name}, [name]
+        while queue:
+            for f in (Path("parts") / queue.pop()).rglob("*.py"):
+                for dep in re.findall(
+                    r"^\s*(?:from|import)\s+parts\.(\w+)", f.read_text(), re.M
+                ):
+                    if dep not in seen and (Path("parts") / dep).is_dir():
+                        seen.add(dep)
+                        queue.append(dep)
+        return [Path("cadlib")] + [Path("parts") / n for n in sorted(seen)]
 
     def snapshot():
         return {
             f: f.stat().st_mtime
-            for d in watched
+            for d in watched_dirs()
             for f in d.rglob("*.py")
             if f.exists()
         }
@@ -77,7 +91,7 @@ def cmd_watch(args) -> int:
 
     run()
     last = snapshot()
-    print(f"\nwatching {', '.join(str(d) for d in watched)} — save to refresh (Ctrl-C to stop)")
+    print(f"\nwatching {', '.join(str(d) for d in watched_dirs())} — save to refresh (Ctrl-C to stop)")
     try:
         while True:
             time.sleep(0.4)
@@ -97,7 +111,7 @@ def cmd_polyview(args) -> int:
 
     return polyview.watch(
         args.name, components=args.components, heatmap=args.heatmap,
-        diff=args.diff, tol=args.tol,
+        diff=args.diff, tol=args.tol, overage=args.overage,
     )
 
 
@@ -186,14 +200,36 @@ def cmd_viewer(args) -> int:
         logpath = pidfile.with_name("ocp_viewer.log")
         log = open(logpath, "w")
         proc = subprocess.Popen(
-            [sys.executable, "-m", "ocp_vscode",
+            [sys.executable, "-m", "ocp_vscode", "--host", args.host,
              "--port", str(args.port), "--control", "orbit", "--up", "Z"],
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         pidfile.write_text(str(proc.pid))
-        print(f"started OCP viewer (pid {proc.pid}) on port {args.port}")
+
+        def bound_addrs():
+            if args.host not in ("0.0.0.0", "::"):
+                return [args.host]
+            try:
+                import json
+
+                out = subprocess.run(
+                    ["ip", "-j", "-4", "addr"], capture_output=True, text=True, check=True
+                ).stdout
+                return [
+                    a["local"]
+                    for nic in json.loads(out)
+                    if not nic["ifname"].startswith(("docker", "br-", "veth"))
+                    for a in nic.get("addr_info", [])
+                    if not a["local"].startswith("169.254.")
+                ]
+            except Exception:
+                return ["127.0.0.1"]
+
+        print(f"started OCP viewer (pid {proc.pid}) on {args.host}:{args.port}")
         print(f"  log:  {logpath}")
-        print(f"  open: http://127.0.0.1:{args.port}/viewer  (if it doesn't auto-open)")
+        for i, addr in enumerate(bound_addrs()):
+            label = "  open:" if i == 0 else "       "
+            print(f"{label} http://{addr}:{args.port}/viewer")
         return 0
 
     if args.action == "stop":
@@ -397,6 +433,7 @@ def main(argv=None) -> int:
     p_viewer = sub.add_parser("viewer", help="start/stop the OCP CAD Viewer")
     p_viewer.add_argument("action", choices=["start", "stop", "status"])
     p_viewer.add_argument("--port", type=int, default=3939, help="viewer port (default: 3939)")
+    p_viewer.add_argument("--host", default="0.0.0.0", help="viewer bind host (default: 0.0.0.0)")
     p_viewer.set_defaults(func=cmd_viewer)
 
     p_pv = sub.add_parser(
@@ -416,6 +453,12 @@ def main(argv=None) -> int:
         help="overlay signed deviation blobs vs the reference (red=added, blue=missing)",
     )
     p_pv.add_argument("--tol", type=float, default=0.1, help="tessellation tol (mm)")
+    p_pv.add_argument(
+        "--overage", type=float, nargs="?", const=0.1, default=None, metavar="T",
+        help="optical A/B: opaque magenta replica under the reference inflated "
+             "T mm (default 0.1) — surviving magenta is real excess; flip the "
+             "under: pair on in the tree for missing material",
+    )
     p_pv.set_defaults(func=cmd_polyview)
 
     p_diff = sub.add_parser(

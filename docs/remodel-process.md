@@ -48,6 +48,32 @@ recovering a recipe. If a profile has 20 vertices, you haven't finished
 measuring — find the arcs, find what's mirrored, find what's driven by
 what.
 
+**Second trap — grazing sections (MS-DD mount, 2026-08):** a section cut
+exactly ON a face plane traces phantom outlines. Cutting at y=-10 inside
+a wall band bounded by faces at -10.36 and -8 invented "snap bosses and a
+groove" that don't exist. Rules:
+
+- Never station a section on a measured face coordinate — offset ±0.3-0.5
+  into the material or the void, deliberately, and know which.
+- A section claims *a boundary crossed here*, nothing more. Before
+  believing any interior read (pocket walls, ledges, detents), triangulate
+  with a second modality: first-hit **ray maps** (cast a grid of rays,
+  plot first-hit distance as a heatmap — floor height, wall |y|) and
+  **point probes** (`mesh.contains`) at the disputed spots. Sections,
+  rays, and containment must agree; any disagreement is an artifact.
+- Ray maps have their own blind spot (they see the *first* surface —
+  a saddle can hide a ridge behind it), so disputed points still get a
+  containment probe.
+
+**Third trap — the partner was sitting right there.** If a mating part
+exists (in parts/ or references/), pose it against the survey *before*
+modeling the interface, not as a final check. A wrong interface read
+usually dies on first contact — the phantom bosses could not have
+coexisted with the chain link's Ø12 pivot wheels. Corollary: a curved
+edge near a pivot is probably swept clearance for the partner's motion —
+verify it against the partner's swing envelope, then model it as the
+arc it is (about the pivot axis), not as chords.
+
 ## Stage 2 — recover the big internal shapes
 
 For ducted/hollow parts, the cavity is a first-class object:
@@ -107,6 +133,22 @@ function (hollow first, guts added, drills last). A feature isn't done
 until its purpose is written in features.md and, where executable,
 enforced in interfaces.py.
 
+**Smoothness is part of the recipe, not a polish step.** Reference parts
+round or chamfer nearly every outer edge (~0.4-0.8) and draft many faces;
+a replica of sharp prisms reads as blocky to the eye even when the diff
+numbers look fine. Survey the blends (the profile arcs carry radii; probe
+face pairs for draft) and build them in per component, where operations
+are robust:
+
+- an edge-break pass on each component BEFORE union (fillet with chamfer
+  fallback, and discard any result that "succeeds" into an invalid
+  shell — see `_soften` in ms_dd_cable_chain_mount);
+- lofts between measured profiles for drafted/blended faces, instead of
+  constant-profile prisms (plan-corner blends fall out of the loft);
+- fine-chorded ribbon lofts for floor-to-wall fillets along a curved path.
+
+Filleting the final union is fragile and usually unnecessary.
+
 ## Stage 4 — verify functionally, not just dimensionally
 
     cad verify <part>                 # run interfaces.py: HoleReq (exists,
@@ -125,6 +167,20 @@ before anything is printed.
 point in BOTH meshes (`mesh.contains`) before deciding whether the tool,
 the replica, or your reading of the kit is wrong. All three have
 happened; the fin bug was all three at once.
+
+**Optical overage pass (George's technique, MS-DD mount):**
+
+    cad polyview <part> --overage 0.1
+
+renders the replica opaque magenta under the reference in opaque gold —
+excess material reads instantly as magenta poking through, at glance
+speed, no numbers. The reference is inflated along its vertex normals by
+the threshold, because the naive version (both meshes raw) z-fights
+wherever surfaces coincide and paints large FALSE overage patches (a
+patchy gold/magenta mosaic is coincidence; solid magenta with a
+silhouette offset is real). Flip the disabled `under:` pair on in the
+structure tree for the missing-material direction. Run it at 0.1 and
+again at ~0.4: what survives 0.4 is the fix list.
 
 ## Stage 5 — close the loop
 
@@ -174,3 +230,10 @@ conclusion; extend the tables with care and cite what you add.
   drawn only in views their axis faces.
 - Scaffold censuses X/Y/Z only; tilted-frame features (a fan normal)
   need a manual `--axis` census pasted in.
+- `cad profile` doesn't warn when a station grazes a large planar face
+  (the phantom-outline trap) — it knows the face census, it could.
+- Ray-map heatmaps (floor height, pocket wall |y|) are ad-hoc scripts —
+  they earned a place in `cad views` for anything with a pocket/channel.
+- `cad diff` sites report where but not what kind — classifying each
+  cluster (uniform face offset vs missing feature vs unbroken edge) by
+  comparing the local normals would cut triage time a lot.
