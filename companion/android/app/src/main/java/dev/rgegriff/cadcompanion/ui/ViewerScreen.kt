@@ -66,7 +66,10 @@ fun ViewerScreen(part: String) {
         val controller = WindowCompat.getInsetsController(window, view)
         if (dock) controller.hide(WindowInsetsCompat.Type.systemBars())
         else controller.show(WindowInsetsCompat.Type.systemBars())
-        onDispose { view.keepScreenOn = false }
+        onDispose {
+            view.keepScreenOn = false
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     LaunchedEffect(part) {

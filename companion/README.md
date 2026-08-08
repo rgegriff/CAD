@@ -8,11 +8,11 @@ The companion app is an Android Compose client that streams live GLB models from
 
 ### Wireless Debugging Pairing
 
-For development without a USB cable:
+For development without a USB cable, enable Wireless debugging on the phone (Settings > Developer options > Wireless debugging). The phone displays an IP:port and pairing code:
 ```bash
-adb pair 192.168.1.X:5555
-# On the phone, allow the pairing code when prompted
-adb connect 192.168.1.X:5555
+adb pair <IP>:<PORT>
+# Enter the pairing code from the phone when prompted
+adb connect <IP>:<PORT>
 ```
 
 ### Running the Server
@@ -20,13 +20,13 @@ adb connect 192.168.1.X:5555
 **Desktop (local network):**
 ```bash
 cd /path/to/cadquery/project
-cad serve --parts part_name.py
+cad serve
 ```
-The app connects to `localhost` (or `127.0.0.1`) on port 5555 by default. For remote testing, edit `ConnectScreen.kt` PRESETS to add your real tailnet hostnames.
+The app connects to `localhost` (or `127.0.0.1`) on port 8788 by default. `cad serve` watches all parts automatically. For remote testing, edit `ConnectScreen.kt` PRESETS to add your real tailnet hostnames.
 
 **Homelab (across network):**
 ```bash
-cad serve --parts part_name.py --pull
+cad serve --pull
 # Phone connects to the remote host; reconnect backoff handles network drops
 ```
 
