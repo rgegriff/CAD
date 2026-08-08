@@ -160,6 +160,51 @@ def cmd_holes(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    import asyncio
+    import contextlib
+    import subprocess
+    from pathlib import Path
+
+    import uvicorn
+
+    from . import serve, watcher
+
+    cache_dir = Path.home() / ".cache" / "cad" / "glb"
+    app = serve.create_app(cache_dir=cache_dir)
+
+    async def notify(msg: dict) -> None:
+        label = msg.get("event"), msg.get("part")
+        print(f"[serve] {label[0]}: {label[1]}")
+        await serve.broadcast(app, msg)
+
+    async def pull_loop() -> None:
+        repo = Path(__file__).resolve().parent.parent
+        while True:
+            await asyncio.sleep(60)
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                ["git", "-C", str(repo), "pull", "--ff-only", "--quiet"],
+                capture_output=True, text=True,
+            )
+            if proc.returncode != 0:
+                print(f"[serve] git pull failed: {proc.stderr.strip()}")
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        tasks = [asyncio.create_task(watcher.watch_loop(cache_dir, notify))]
+        if args.pull:
+            tasks.append(asyncio.create_task(pull_loop()))
+        yield
+        for t in tasks:
+            t.cancel()
+
+    app.router.lifespan_context = lifespan
+    print(f"[serve] http://{args.host}:{args.port}  (cache: {cache_dir})")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
 def cmd_viewer(args) -> int:
     import os
     import signal
@@ -420,6 +465,13 @@ def main(argv=None) -> int:
     p_watch = sub.add_parser("watch", help="re-run a part's preview on every save")
     p_watch.add_argument("name")
     p_watch.set_defaults(func=cmd_watch)
+
+    p_serve = sub.add_parser("serve", help="serve parts as GLB for the phone app")
+    p_serve.add_argument("--host", default="0.0.0.0")
+    p_serve.add_argument("--port", type=int, default=8788)
+    p_serve.add_argument("--pull", action="store_true",
+                         help="git pull --ff-only every 60s (homelab mode)")
+    p_serve.set_defaults(func=cmd_serve)
 
     p_viewer = sub.add_parser("viewer", help="start/stop the OCP CAD Viewer")
     p_viewer.add_argument("action", choices=["start", "stop", "status"])
