@@ -164,6 +164,7 @@ def cmd_serve(args) -> int:
     import asyncio
     import contextlib
     import subprocess
+    import traceback
     from pathlib import Path
 
     import uvicorn
@@ -190,14 +191,31 @@ def cmd_serve(args) -> int:
             if proc.returncode != 0:
                 print(f"[serve] git pull failed: {proc.stderr.strip()}")
 
+    def _log_crash(task: asyncio.Task) -> None:
+        # Background tasks (watch_loop / pull_loop) run for the life of the
+        # server with no caller awaiting them — if one dies of anything but
+        # cancellation, surface it loudly instead of failing silently while
+        # HTTP keeps serving.
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+            print(f"[serve] task crashed: {tb}")
+
     @contextlib.asynccontextmanager
     async def lifespan(_app):
         tasks = [asyncio.create_task(watcher.watch_loop(cache_dir, notify))]
         if args.pull:
             tasks.append(asyncio.create_task(pull_loop()))
-        yield
         for t in tasks:
-            t.cancel()
+            t.add_done_callback(_log_crash)
+        try:
+            yield
+        finally:
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     app.router.lifespan_context = lifespan
     print(f"[serve] http://{args.host}:{args.port}  (cache: {cache_dir})")
