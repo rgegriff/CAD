@@ -5,6 +5,7 @@ description = "Parametric CadQuery projects + shared tooling"
 requires-python = ">=3.11"
 dependencies = [
     "cadquery>=2.7",
+    "fastapi>=0.141.1",
     "manifold3d>=3.5.2",
     "ocp_vscode",
     "polyscope>=2.6.1",
@@ -12,6 +13,7 @@ dependencies = [
     "scikit-image>=0.26.0",
     "shapely>=2.1.2",
     "trimesh>=4.12.2",
+    "uvicorn>=0.52.1",
 ]
 
 [project.scripts]
@@ -19,8 +21,10 @@ cad = "cadlib.cli:main"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "networkx>=3.6.1",
     "pytest>=8",
+    "pytest-asyncio>=1.4.0",
     "ruff",
     "shapely>=2.1.2",
 ]
@@ -35,6 +39,7 @@ packages = ["cadlib", "parts"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["parts", "cadlib"]
+asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 100
