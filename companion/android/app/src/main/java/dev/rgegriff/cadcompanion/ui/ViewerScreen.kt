@@ -1,21 +1,33 @@
 package dev.rgegriff.cadcompanion.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.rgegriff.cadcompanion.data.CadApi
 import dev.rgegriff.cadcompanion.data.GlbCache
+import dev.rgegriff.cadcompanion.data.ServeSocket
 import io.github.sceneview.Scene
 import io.github.sceneview.math.Position
 import io.github.sceneview.node.ModelNode
@@ -37,8 +49,24 @@ fun ViewerScreen(part: String) {
     }
     val childNodes = rememberNodes()
     var status by remember { mutableStateOf<String?>("loading…") }
+    var traceback by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    val socket = remember { ServeSocket(Prefs.serverUrl(context)!!) }
+    val connected by socket.connected.collectAsState()
 
     LaunchedEffect(part) {
+        socket.start()
+        socket.events.collect { ev ->
+            if (ev.part != part) return@collect
+            when (ev.event) {
+                "updated" -> { traceback = null; reload++ }
+                "error" -> traceback = ev.traceback
+            }
+        }
+    }
+    DisposableEffect(part) { onDispose { socket.stop() } }
+
+    LaunchedEffect(part, reload) {
         status = "loading…"
         val fetched = runCatching {
             CadApi(Prefs.serverUrl(context)!!).fetchGlb(part).also {
@@ -75,5 +103,21 @@ fun ViewerScreen(part: String) {
             childNodes = childNodes,
         )
         status?.let { Text(it, Modifier.align(Alignment.Center).padding(16.dp)) }
+        Text(
+            if (connected) "live" else "reconnecting…",
+            Modifier.align(Alignment.TopEnd).padding(8.dp),
+        )
+        traceback?.let {
+            Text(
+                it,
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth().heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState())
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(12.dp),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+            )
+        }
     }
 }
