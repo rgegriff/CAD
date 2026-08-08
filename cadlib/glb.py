@@ -19,6 +19,7 @@ DEFAULT_COLOR = cq.Color(0.85, 0.55, 0.18)  # match the viewer's amber-ish defau
 
 def to_glb_bytes(obj) -> bytes:
     """Tessellate a Workplane/Shape to GLB bytes."""
+    import numpy as np
     import trimesh
 
     # Export to STL and load with trimesh to get a single merged mesh
@@ -27,8 +28,23 @@ def to_glb_bytes(obj) -> bytes:
         asm.export(tf.name, exportType="STL")
         mesh = trimesh.load(tf.name, process=True)
 
-    # Apply color and export to GLB
-    mesh.visual.vertex_colors = [int(c * 255) for c in DEFAULT_COLOR.toTuple()] + [255]
+    # Rotate -90° about X axis to convert from CadQuery Z-up to glTF Y-up
+    # https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units
+    cos_angle = np.cos(np.deg2rad(-90))
+    sin_angle = np.sin(np.deg2rad(-90))
+    rotation_matrix = np.array([
+        [1, 0, 0],
+        [0, cos_angle, -sin_angle],
+        [0, sin_angle, cos_angle],
+    ])
+    mesh.apply_transform(np.eye(4))
+    mesh.vertices = mesh.vertices @ rotation_matrix.T
+
+    # Apply color: toTuple() returns (R, G, B, A) as floats; scale to 0-255
+    rgba = DEFAULT_COLOR.toTuple()
+    mesh.visual.vertex_colors = [int(c * 255) for c in rgba]
+
+    # Export to GLB
     with tempfile.NamedTemporaryFile(suffix=".glb") as f:
         mesh.export(f.name, file_type="glb")
         return Path(f.name).read_bytes()
