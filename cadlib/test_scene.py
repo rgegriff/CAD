@@ -10,7 +10,16 @@ import cadquery as cq
 import pytest
 
 from cadlib import registry
-from cadlib.scene import GOLD, GREY, MAGENTA, PALETTE, SceneError, _slug, build_scene
+from cadlib.scene import (
+    DEFAULT_OVERAGE_T,
+    GOLD,
+    GREY,
+    MAGENTA,
+    PALETTE,
+    SceneError,
+    _slug,
+    build_scene,
+)
 
 
 def _fake_part(*, references=None, with_components=False):
@@ -101,6 +110,15 @@ def test_overage_mode_four_elements_on_real_part():
     assert len(under) == 2
     assert all(e.enabled is False for e in under)
     assert {e.color for e in under} == {MAGENTA, GOLD}
+
+
+def test_overage_default_t_when_omitted():
+    """t omitted -> DEFAULT_OVERAGE_T (0.3), not just whatever falsy default
+    argparse/CLI callers happen to pass."""
+    elements = build_scene("mk3s_motor_plate", "overage")
+    over_ref = next(e for e in elements if e.name.startswith("over:ref"))
+    assert over_ref.name == f"over:ref+{DEFAULT_OVERAGE_T:g}"
+    assert over_ref.name == "over:ref+0.3"
 
 
 def test_overage_without_reference_raises(monkeypatch):
