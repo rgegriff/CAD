@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,11 @@ def rebuild(name: str, cache_dir: Path) -> dict:
         capture_output=True, text=True,
     )
     if proc.returncode == 0:
+        # Invalidate cached scenes (scene modes): stale visuals from the old
+        # geometry must not be served — they rebuild lazily on next request.
+        # Error path is untouched: a broken save must not wipe scenes built
+        # from the last good source.
+        shutil.rmtree(cache_dir / "scenes" / name, ignore_errors=True)
         return {"event": "updated", "part": name}
     return {"event": "error", "part": name, "traceback": proc.stderr[-4000:]}
 

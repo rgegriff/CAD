@@ -6,10 +6,29 @@ REST serves the part list and cached GLBs; the WebSocket is notify-only
 
 from __future__ import annotations
 
+import asyncio
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
+
+SCENE_MODES = {"full", "overage"}
+
+
+def _scene_dir_name(mode: str, t: float | None) -> tuple[str, float | None]:
+    """(dir name under scenes/<part>/, normalized t) for a mode+t query.
+    `t` is only meaningful for overage — full ignores it entirely (per
+    spec). The dir name embeds t with the same `:g` formatting scenebuild
+    uses for element URLs, so t=0.3 and t=0.30 resolve to one cache entry."""
+    from .scene import DEFAULT_OVERAGE_T
+
+    if mode != "overage":
+        return mode, None
+    effective_t = DEFAULT_OVERAGE_T if t is None else t
+    return f"{mode}-t{effective_t:g}", effective_t
 
 
 def create_app(cache_dir: Path) -> FastAPI:
@@ -19,6 +38,7 @@ def create_app(cache_dir: Path) -> FastAPI:
     app = FastAPI(title="cad serve")
     app.state.cache_dir = cache_dir
     app.state.clients = set()
+    app.state.scene_locks = {}
 
     @app.get("/parts")
     def parts():
@@ -32,6 +52,65 @@ def create_app(cache_dir: Path) -> FastAPI:
         path = cache_dir / f"{name}.glb"
         if not path.exists():
             return JSONResponse({"error": f"no GLB for '{name}'"}, status_code=404)
+        return FileResponse(path, media_type="model/gltf-binary")
+
+    @app.get("/parts/{name}/scene")
+    async def scene_manifest(name: str, mode: str, t: float | None = None):
+        if name not in registry.discover_parts():
+            return JSONResponse({"error": f"unknown part '{name}'"}, status_code=404)
+        if mode not in SCENE_MODES:
+            return JSONResponse(
+                {"error": f"unknown scene mode: {mode!r}"}, status_code=422)
+
+        dir_name, effective_t = _scene_dir_name(mode, t)
+        scene_dir = cache_dir / "scenes" / name / dir_name
+        manifest_path = scene_dir / "manifest.json"
+
+        if not manifest_path.exists():
+            lock_key = (name, dir_name)
+            lock = app.state.scene_locks.setdefault(lock_key, asyncio.Lock())
+            async with lock:
+                if not manifest_path.exists():  # re-check: another request may have built it
+                    # A stale non-manifest dir or leftover .tmp would make
+                    # scenebuild's os.replace() fail (non-empty target) —
+                    # clear both before spawning the subprocess.
+                    shutil.rmtree(scene_dir, ignore_errors=True)
+                    shutil.rmtree(
+                        scene_dir.with_name(scene_dir.name + ".tmp"), ignore_errors=True)
+
+                    cmd = [sys.executable, "-m", "cadlib.scenebuild",
+                           name, mode, str(scene_dir)]
+                    if mode == "overage":
+                        cmd += ["--t", str(effective_t)]
+                    proc = await asyncio.to_thread(
+                        subprocess.run, cmd, capture_output=True, text=True)
+
+                    if proc.returncode != 0:
+                        if "no STL reference for overage" in proc.stderr:
+                            return JSONResponse(
+                                {"error": "no STL reference for overage"},
+                                status_code=422)
+                        return JSONResponse(
+                            {"error": f"scene build failed for '{name}'",
+                             "traceback": proc.stderr[-4000:]},
+                            status_code=500)
+
+        return FileResponse(manifest_path, media_type="application/json")
+
+    @app.get("/parts/{name}/scene/{key}.glb")
+    def scene_element(name: str, key: str, mode: str, t: float | None = None):
+        if name not in registry.discover_parts():
+            return JSONResponse({"error": f"unknown part '{name}'"}, status_code=404)
+        if mode not in SCENE_MODES:
+            return JSONResponse(
+                {"error": f"unknown scene mode: {mode!r}"}, status_code=422)
+
+        dir_name, _ = _scene_dir_name(mode, t)
+        path = cache_dir / "scenes" / name / dir_name / f"{key}.glb"
+        if not path.exists():
+            return JSONResponse(
+                {"error": f"no cached element '{key}' for {name}/{mode}"},
+                status_code=404)
         return FileResponse(path, media_type="model/gltf-binary")
 
     @app.websocket("/ws")

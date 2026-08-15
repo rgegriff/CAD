@@ -75,3 +75,30 @@ def test_rebuild_success_and_error(tmp_path):
     bad = watcher.rebuild("no_such_part", tmp_path)
     assert bad["event"] == "error"
     assert "no_such_part" in bad["traceback"]
+
+
+def test_rebuild_success_deletes_scenes_dir(tmp_path):
+    """Scene-modes invalidation: a successful base rebuild must drop cached
+    scenes for that part so the next scene request rebuilds lazily."""
+    scenes_dir = tmp_path / "scenes" / "mk3s_motor_plate"
+    (scenes_dir / "full").mkdir(parents=True)
+    (scenes_dir / "full" / "manifest.json").write_text("{}")
+    (scenes_dir / "full" / "part.glb").write_bytes(b"glTF-fake")
+
+    watcher.rebuild("mk3s_motor_plate", tmp_path)
+
+    assert not scenes_dir.exists()
+
+
+def test_rebuild_error_leaves_scenes_dir_untouched(tmp_path):
+    """Only a SUCCESSFUL rebuild invalidates scenes — a failed save must not
+    wipe scenes built from the last good source."""
+    scenes_dir = tmp_path / "scenes" / "no_such_part"
+    scenes_dir.mkdir(parents=True)
+    (scenes_dir / "marker.txt").write_text("still here")
+
+    result = watcher.rebuild("no_such_part", tmp_path)
+
+    assert result["event"] == "error"
+    assert scenes_dir.exists()
+    assert (scenes_dir / "marker.txt").exists()
