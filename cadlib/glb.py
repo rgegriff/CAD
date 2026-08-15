@@ -16,6 +16,11 @@ import cadquery as cq
 
 DEFAULT_COLOR = cq.Color(0.85, 0.55, 0.18)  # match the viewer's amber-ish default
 
+# STL tessellation quality: cadquery's defaults (0.1 / 0.1) facet visibly on
+# phone-scale parts. Linear tolerance in mm, angular in radians.
+TOLERANCE = 0.01
+ANGULAR_TOLERANCE = 0.05
+
 
 def to_glb_bytes(obj) -> bytes:
     """Tessellate a Workplane/Shape to GLB bytes."""
@@ -25,7 +30,10 @@ def to_glb_bytes(obj) -> bytes:
     # Export to STL and load with trimesh to get a single merged mesh
     with tempfile.NamedTemporaryFile(suffix=".stl") as tf:
         asm = cq.Assembly(obj, color=DEFAULT_COLOR)
-        asm.export(tf.name, exportType="STL")
+        asm.export(
+            tf.name, exportType="STL",
+            tolerance=TOLERANCE, angularTolerance=ANGULAR_TOLERANCE,
+        )
         mesh = trimesh.load(tf.name, process=True)
 
     # Rotate -90° about X axis to convert from CadQuery Z-up to glTF Y-up
