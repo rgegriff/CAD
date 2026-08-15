@@ -44,8 +44,9 @@ import time
 import traceback
 from pathlib import Path
 
-import cadquery as cq
 import numpy as np
+
+from cadlib import scene as scenelib
 
 # Agent/automation bridge: the window dumps its state here about once a
 # second, and drains commands dropped into the inbox. This is what lets
@@ -55,42 +56,30 @@ STATE_FILE = STATE_DIR / "polyview_state.json"
 CMD_FILE = STATE_DIR / "polyview_cmd.json"
 VIEWS_FILE = STATE_DIR / "polyview_views.json"    # named camera bookmarks
 
-GOLD = (0.88, 0.75, 0.25)
-GREY = (0.78, 0.78, 0.80)
-MAGENTA = (1.00, 0.15, 0.85)
-PALETTE = [
-    (0.88, 0.31, 0.31), (0.88, 0.50, 0.19), (0.82, 0.25, 0.63),
-    (0.94, 0.75, 0.19), (0.19, 0.69, 0.38), (0.19, 0.50, 0.88),
-    (0.13, 0.63, 0.63), (0.50, 0.38, 0.88), (0.38, 0.75, 0.19),
-]
-
-
-def _to_arrays(obj, tol: float):
-    """Tessellate a Workplane/Shape into (vertices, faces) numpy arrays."""
-    shape = obj.val() if isinstance(obj, cq.Workplane) else obj
-    verts, tris = shape.tessellate(tol)
-    return (
-        np.array([(v.x, v.y, v.z) for v in verts]),
-        np.array(tris, dtype=np.int64),
-    )
-
-
 RED = (0.90, 0.20, 0.16)
 BLUE = (0.16, 0.42, 0.90)
 
 
+def _element_to_dict(e: scenelib.SceneElement) -> dict:
+    """SceneElement -> the dict shape _apply_scene expects."""
+    return dict(name=e.name, V=e.verts, F=e.faces, color=e.color,
+                alpha=e.alpha, enabled=e.enabled)
+
+
 def _build_scene(mod, components: bool, heatmap: bool, tol: float,
                  diff: bool = False, overage: float | None = None) -> list[dict]:
-    """Worker-thread half: rebuild the part and tessellate everything."""
+    """Worker-thread half: rebuild the part and tessellate everything.
+
+    Composition (part + refs + components, and the overage A/B pair) is
+    shared with cadlib.scene; heatmap and diff overlays stay here — they're
+    polyview-only for now (v2 for the shared scene-modes composer)."""
     mod = importlib.reload(mod)
-    scene = []
 
     obj = mod.build()
-    V, F = _to_arrays(obj, tol)
+    V, F = scenelib._to_arrays(obj, tol)
+    refs = scenelib._stl_refs(mod)
 
-    refs = [r for r in getattr(mod, "REFERENCES", []) if r.endswith(".stl")]
-
-    if overage is not None and refs:
+    if overage is not None:
         # Optical A/B (George's technique): both meshes OPAQUE, replica in
         # screaming magenta under an opaque gold reference — anywhere the
         # replica pokes out reads instantly. The reference is inflated
@@ -99,54 +88,22 @@ def _build_scene(mod, components: bool, heatmap: bool, tol: float,
         # by more than the threshold. The inverse pair (missing material:
         # inflated replica in gold over a magenta reference) is registered
         # disabled — flip the two "under:" structures on in the tree.
+        elements = scenelib._compose_overage(V, F, mod, refs, overage)
+        if elements is not None:
+            return [_element_to_dict(e) for e in elements]
+        # no STL reference: fall through to the normal full-scene view,
+        # same no-op-without-a-ref behavior as before the extraction
+
+    scene = [_element_to_dict(e) for e in
+             scenelib._compose_full(V, F, mod, refs, tol, components)]
+
+    if refs and heatmap:
         import trimesh
 
         from cadlib.meshops import _stl_as_trimesh
 
-        ref_tm = _stl_as_trimesh(refs[0], center="xy")
-        part_tm = trimesh.Trimesh(V.copy(), F.copy(), process=False)
-
-        def puffed(tm):
-            return np.asarray(tm.vertices) + overage * np.asarray(tm.vertex_normals)
-
-        return [
-            dict(name="over:part", V=V, F=F, color=MAGENTA, alpha=1.0),
-            dict(name=f"over:ref+{overage:g}", V=puffed(ref_tm),
-                 F=np.asarray(ref_tm.faces), color=GOLD, alpha=1.0),
-            dict(name="under:ref", V=np.asarray(ref_tm.vertices),
-                 F=np.asarray(ref_tm.faces), color=MAGENTA, alpha=1.0,
-                 enabled=False),
-            dict(name=f"under:part+{overage:g}", V=puffed(part_tm), F=F,
-                 color=GOLD, alpha=1.0, enabled=False),
-        ]
-
-    part = dict(name="part", V=V, F=F, color=GREY, alpha=1.0)
-    scene.append(part)
-    if refs:
-        from cadlib.meshops import _stl_as_trimesh
-
-        for r in refs:
-            tm = _stl_as_trimesh(r, center="xy")
-            scene.append(dict(
-                name=f"ref:{Path(r).stem[:32]}", V=np.asarray(tm.vertices),
-                F=np.asarray(tm.faces), color=GOLD, alpha=0.35,
-            ))
-        if heatmap:
-            import trimesh
-
-            ref = _stl_as_trimesh(refs[0], center="xy")
-            part["scalar"] = np.abs(trimesh.proximity.signed_distance(ref, V))
-
-    if components and hasattr(mod, "components"):
-        for i, (name, v) in enumerate(mod.components().items()):
-            items = v if isinstance(v, list) else [v]
-            comp = cq.Compound.makeCompound(
-                [x.val() if isinstance(x, cq.Workplane) else x for x in items])
-            cv, cf = _to_arrays(comp, tol)
-            scene.append(dict(
-                name=f"comp:{name}", V=cv, F=cf,
-                color=PALETTE[i % len(PALETTE)], alpha=0.6, enabled=False,
-            ))
+        ref = _stl_as_trimesh(refs[0], center="xy")
+        scene[0]["scalar"] = np.abs(trimesh.proximity.signed_distance(ref, V))
 
     if diff and refs:
         import trimesh
