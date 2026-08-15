@@ -22,9 +22,25 @@ TOLERANCE = 0.01
 ANGULAR_TOLERANCE = 0.05
 
 
+def _zup_to_yup(verts):
+    """Rotate vertices -90° about X: CadQuery Z-up -> glTF Y-up.
+    https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units
+    Shared by to_glb_bytes (single-part export) and mesh_to_glb_bytes
+    (per-element scene export) so the rotation only lives in one place."""
+    import numpy as np
+
+    cos_angle = np.cos(np.deg2rad(-90))
+    sin_angle = np.sin(np.deg2rad(-90))
+    rotation_matrix = np.array([
+        [1, 0, 0],
+        [0, cos_angle, -sin_angle],
+        [0, sin_angle, cos_angle],
+    ])
+    return verts @ rotation_matrix.T
+
+
 def to_glb_bytes(obj) -> bytes:
     """Tessellate a Workplane/Shape to GLB bytes."""
-    import numpy as np
     import trimesh
 
     # Export to STL and load with trimesh to get a single merged mesh
@@ -36,16 +52,7 @@ def to_glb_bytes(obj) -> bytes:
         )
         mesh = trimesh.load(tf.name, process=True)
 
-    # Rotate -90° about X axis to convert from CadQuery Z-up to glTF Y-up
-    # https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units
-    cos_angle = np.cos(np.deg2rad(-90))
-    sin_angle = np.sin(np.deg2rad(-90))
-    rotation_matrix = np.array([
-        [1, 0, 0],
-        [0, cos_angle, -sin_angle],
-        [0, sin_angle, cos_angle],
-    ])
-    mesh.vertices = mesh.vertices @ rotation_matrix.T
+    mesh.vertices = _zup_to_yup(mesh.vertices)
 
     # Apply color: toTuple() returns (R, G, B, A) as floats; scale to 0-255
     rgba = DEFAULT_COLOR.toTuple()
@@ -55,6 +62,32 @@ def to_glb_bytes(obj) -> bytes:
     with tempfile.NamedTemporaryFile(suffix=".glb") as f:
         mesh.export(f.name, file_type="glb")
         return Path(f.name).read_bytes()
+
+
+def mesh_to_glb_bytes(verts, faces, color: tuple[float, float, float],
+                       alpha: float = 1.0) -> bytes:
+    """Tessellated (verts, faces) arrays -> single-mesh GLB bytes, with a
+    PBR material carrying `color`/`alpha` baked in (baseColorFactor RGBA;
+    alphaMode "BLEND" when alpha < 1, else the glTF-default opaque). Same
+    Z-up->Y-up rotation as to_glb_bytes. Shared by cadlib.scenebuild for
+    per-element scene GLBs (each scene element gets its own file+material
+    rather than vertex colors, since elements can be toggled/reused
+    independently)."""
+    import numpy as np
+    import trimesh
+    from trimesh.visual.material import PBRMaterial
+
+    rotated = _zup_to_yup(np.asarray(verts, dtype=float))
+    mesh = trimesh.Trimesh(vertices=rotated, faces=np.asarray(faces), process=False)
+
+    r, g, b = color
+    material = PBRMaterial(
+        baseColorFactor=[r, g, b, alpha],
+        alphaMode="BLEND" if alpha < 1.0 else None,
+    )
+    mesh.visual = trimesh.visual.TextureVisuals(material=material)
+
+    return mesh.export(file_type="glb")
 
 
 def build_part_glb(name: str, out: Path) -> None:
