@@ -13,6 +13,7 @@ zero clearance:
 |---|---|---|
 | acrylic slot | **3.00** mm for a 3 mm sheet | `panel_t + panel_clr` (4.57 on current stock) |
 | holder height | 20.0 fixed | `holder_h`, derived — grows with the stock |
+| leg wrap | **50.0**, the nominal leg | `leg_socket` = leg + 2 × `leg_clr` |
 | magnet pocket depth | **2.00**–2.20 for a 2 mm magnet | `magnet_t + magnet_sink` (2.15), same both mates |
 | wood-screw hole | **3.50** for a 3.5 mm screw | `screw_d + screw_clr` (4.00) |
 | M4 hole | **4.00** | `m4 + m4_clr` (4.40) |
@@ -36,8 +37,25 @@ cad build ikea_lack.acrylic_glass_holder
 ```
 
 Parts are **donor-compatible at the interfaces** — same Lack legs, same
-screw pattern — so any subset can replace the donor's STLs piecemeal. You
-don't have to model all 12 families before the enclosure is usable.
+screw pattern — so any subset can replace the donor's STLs piecemeal.
+
+All 13 donor families model. They match the donor's envelope, screw
+pattern, slot construction, leg wrap and magnet positions, but they are
+**clean-room, not traces** — regular where the donor is hand-placed, and
+without its cosmetic detail. `top_panel_holder`'s outline alone runs 74
+lines and 37 arcs in the mesh, nearly all of it triangulation noise.
+
+Before printing multiples, two things are worth resolving:
+
+- **The three cornerparts want a test fit** on a real leg and a printed
+  hinge. They're the structural heart and the furthest from a trace.
+- **`top_panel_cornerpart`'s front/rear variants.** The donor ships three
+  within 3 cm³ of each other; the distinguishing feature wasn't identified,
+  so one form is modelled. The Ø15/Ø16 bores are carried as driver
+  clearance, which is unconfirmed.
+
+Volumes are tracked against the donor — a part that fits but prints at
+three times the filament is still wrong.
 
 ## Re-cutting for different material
 
