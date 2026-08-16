@@ -17,14 +17,19 @@ from fastapi.responses import FileResponse, JSONResponse
 
 SCENE_MODES = {"full", "overage"}
 
+# Must match cadlib.scene.DEFAULT_OVERAGE_T. Kept as a separate literal
+# (rather than importing it) so serve.py — the long-running server process —
+# never imports cadquery: cadlib.scene pulls in cadquery/OCC at module scope,
+# and doing that on first scene request would stall the event loop and pin
+# that memory for the life of the process.
+DEFAULT_OVERAGE_T = 0.3
+
 
 def _scene_dir_name(mode: str, t: float | None) -> tuple[str, float | None]:
     """(dir name under scenes/<part>/, normalized t) for a mode+t query.
     `t` is only meaningful for overage — full ignores it entirely (per
     spec). The dir name embeds t with the same `:g` formatting scenebuild
     uses for element URLs, so t=0.3 and t=0.30 resolve to one cache entry."""
-    from .scene import DEFAULT_OVERAGE_T
-
     if mode != "overage":
         return mode, None
     effective_t = DEFAULT_OVERAGE_T if t is None else t
@@ -39,6 +44,11 @@ def create_app(cache_dir: Path) -> FastAPI:
     app.state.cache_dir = cache_dir
     app.state.clients = set()
     app.state.scene_locks = {}
+    # Bumped per-part by cmd_serve's `notify` on every watcher "updated"
+    # event (cadlib/cli.py) — lets the manifest route below detect a save
+    # that landed mid-build and rebuild against the new source instead of
+    # silently serving a scene composed from stale geometry.
+    app.state.scene_gen = {}
 
     @app.get("/parts")
     def parts():
@@ -82,18 +92,40 @@ def create_app(cache_dir: Path) -> FastAPI:
                            name, mode, str(scene_dir)]
                     if mode == "overage":
                         cmd += ["--t", str(effective_t)]
-                    proc = await asyncio.to_thread(
-                        subprocess.run, cmd, capture_output=True, text=True)
 
-                    if proc.returncode != 0:
-                        if "no STL reference for overage" in proc.stderr:
+                    # Stale-scene window: a save can land while this build is
+                    # still running — the watcher rmtree's scenes/<part> (this
+                    # build's .tmp is unaffected) and bumps scene_gen, but this
+                    # build finishes and os.replace()'s a manifest composed
+                    # from the OLD source anyway. Snapshot the generation
+                    # before building and compare after: a mismatch means the
+                    # source moved mid-build, so throw this result away and
+                    # rebuild once against the new source (one retry is
+                    # enough — a second concurrent save re-enters this whole
+                    # route via its own "updated" -> phone refetch).
+                    gen_before = app.state.scene_gen.get(name, 0)
+                    for attempt in range(2):
+                        proc = await asyncio.to_thread(
+                            subprocess.run, cmd, capture_output=True, text=True)
+
+                        if proc.returncode != 0:
+                            if "no STL reference for overage" in proc.stderr:
+                                return JSONResponse(
+                                    {"error": "no STL reference for overage"},
+                                    status_code=422)
                             return JSONResponse(
-                                {"error": "no STL reference for overage"},
-                                status_code=422)
-                        return JSONResponse(
-                            {"error": f"scene build failed for '{name}'",
-                             "traceback": proc.stderr[-4000:]},
-                            status_code=500)
+                                {"error": f"scene build failed for '{name}'",
+                                 "traceback": proc.stderr[-4000:]},
+                                status_code=500)
+
+                        gen_after = app.state.scene_gen.get(name, 0)
+                        if gen_after == gen_before or attempt == 1:
+                            break
+                        shutil.rmtree(scene_dir, ignore_errors=True)
+                        shutil.rmtree(
+                            scene_dir.with_name(scene_dir.name + ".tmp"),
+                            ignore_errors=True)
+                        gen_before = gen_after
 
         return FileResponse(manifest_path, media_type="application/json")
 

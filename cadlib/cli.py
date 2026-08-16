@@ -177,6 +177,13 @@ def cmd_serve(args) -> int:
     async def notify(msg: dict) -> None:
         label = msg.get("event"), msg.get("part")
         print(f"[serve] {label[0]}: {label[1]}", flush=True)
+        if msg.get("event") == "updated":
+            # watcher.rebuild() only reaches "updated" after it has already
+            # rmtree'd scenes/<part> for this part — bump its generation so
+            # an in-flight scene_manifest build (cadlib/serve.py) can detect
+            # it raced a save and rebuild instead of serving stale geometry.
+            part = msg.get("part")
+            app.state.scene_gen[part] = app.state.scene_gen.get(part, 0) + 1
         await serve.broadcast(app, msg)
 
     async def pull_loop() -> None:

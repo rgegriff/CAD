@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,36 @@ from cadlib import serve
 @pytest.fixture
 def client(tmp_path):
     return TestClient(serve.create_app(cache_dir=tmp_path))
+
+
+# --- cadquery-free import ---------------------------------------------------
+#
+# cadlib.scene imports cadquery/OCC at module scope. serve.py is the
+# long-running server process — it must never import cadlib.scene (or
+# anything else that drags cadquery in) at module load, or on first scene
+# request: that stalls the event loop and pins the memory for the process's
+# life. serve.DEFAULT_OVERAGE_T is a separate literal for exactly this
+# reason; this test just proves it hasn't drifted from the source of truth.
+
+
+def test_serve_default_overage_t_matches_scene():
+    from cadlib import scene  # local: importing cadquery here (test process) is fine
+
+    assert serve.DEFAULT_OVERAGE_T == scene.DEFAULT_OVERAGE_T
+
+
+def test_importing_serve_does_not_pull_in_cadquery():
+    # Subprocess, not monkeypatching sys.modules in-process: this test file's
+    # OWN import of `cadlib.serve` above already shares this test process
+    # with whatever else pytest imported, so only a fresh interpreter proves
+    # cadlib.serve itself is clean.
+    proc = subprocess.run(
+        [sys.executable, "-c",
+         "import cadlib.serve, sys; sys.exit(1 if 'cadquery' in sys.modules else 0)"],
+        capture_output=True, text=True,
+    )
+    assert proc.returncode == 0, (
+        f"cadlib.serve import pulled in cadquery\nstdout={proc.stdout}\nstderr={proc.stderr}")
 
 
 def test_parts_lists_registry(client):
@@ -221,6 +252,67 @@ def test_scene_manifest_stale_dir_and_tmp_cleared_before_rebuild(tmp_path, monke
     r = client.get("/parts/mk3s_motor_plate/scene", params={"mode": "full"})
 
     assert r.status_code == 200
+    assert r.json() == manifest
+
+
+def test_scene_manifest_stale_scene_generation_triggers_rebuild(tmp_path, monkeypatch):
+    """Task-2 stale-scene window: a save landing mid-build bumps
+    app.state.scene_gen (cadlib/cli.py's `notify` does this on every watcher
+    "updated" event — see test_cli.py/manual review, not unit-tested here
+    since it's a one-liner in the closure). The manifest route must detect
+    the mismatch after its build completes and rebuild once against the new
+    source, rather than os.replace()-ing in a manifest built from stale
+    source. Simulated here by bumping scene_gen from inside the fake
+    subprocess.run on its first call, mimicking a save landing mid-build."""
+    app = serve.create_app(cache_dir=tmp_path)
+    stale_manifest = {
+        "part": "mk3s_motor_plate", "mode": "full", "t": None,
+        "elements": [{"key": "part", "name": "part", "url": "stale",
+                      "color": [0, 0, 0], "alpha": 1.0, "enabled": True}],
+    }
+    fresh_manifest = {
+        "part": "mk3s_motor_plate", "mode": "full", "t": None,
+        "elements": [{"key": "part", "name": "part", "url": "fresh",
+                      "color": [0, 0, 0], "alpha": 1.0, "enabled": True}],
+    }
+    calls = []
+
+    def fake_run(cmd, capture_output=True, text=True):
+        calls.append(cmd)
+        if len(calls) == 1:
+            # A save "lands" mid-build — bump the generation the way
+            # cli.py's notify does on a watcher "updated" event, before this
+            # build's (now-stale) manifest gets written.
+            app.state.scene_gen["mk3s_motor_plate"] = 1
+            return _fake_build_ok(stale_manifest)(cmd, capture_output, text)
+        return _fake_build_ok(fresh_manifest)(cmd, capture_output, text)
+
+    monkeypatch.setattr(serve.subprocess, "run", fake_run)
+    client = TestClient(app)
+
+    r = client.get("/parts/mk3s_motor_plate/scene", params={"mode": "full"})
+
+    assert r.status_code == 200
+    assert len(calls) == 2, "generation mismatch must trigger exactly one rebuild"
+    assert r.json() == fresh_manifest
+
+
+def test_scene_manifest_generation_unchanged_builds_once(tmp_path, monkeypatch):
+    """The common case (no save races the build): no second subprocess call."""
+    manifest = {"part": "mk3s_motor_plate", "mode": "full", "t": None, "elements": []}
+    calls = []
+
+    def fake_run(cmd, capture_output=True, text=True):
+        calls.append(cmd)
+        return _fake_build_ok(manifest)(cmd, capture_output, text)
+
+    monkeypatch.setattr(serve.subprocess, "run", fake_run)
+    client = TestClient(serve.create_app(cache_dir=tmp_path))
+
+    r = client.get("/parts/mk3s_motor_plate/scene", params={"mode": "full"})
+
+    assert r.status_code == 200
+    assert len(calls) == 1
     assert r.json() == manifest
 
 
