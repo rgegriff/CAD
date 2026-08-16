@@ -48,21 +48,27 @@ class Params:
     #    dims (nominals below are the naked-phone spec: REMEASURE CASED).
     #    CALIBRATE the marked ones with calipers + phone-on-bare-puck
     #    before trusting a print. --
-    phone_w: float = 150.4  # unfolded width, hinge vertical — MEASURE CASED
-    phone_h: float = 155.2  # unfolded height — MEASURE CASED
-    phone_t: float = 5.2  # unfolded thickness — MEASURE CASED
-    coil_dx: float = 37.6  # coil center off phone centerline — CALIBRATE
-    coil_dy: float = 77.6  # coil center above phone bottom edge — CALIBRATE
-    puck_d: float = 56.0  # Jsaux puck diameter — CALIBRATE
-    puck_t: float = 5.8  # Jsaux puck thickness — CALIBRATE
+    case_t: float = 3  # case edge thickness buffer - (roughly measured)
+    phone_w: float = 150.5 + (case_t*2)  # unfolded width, hinge vertical — (width slightly exceeded. Phone measured uncased)
+    phone_h: float = 153.4 + (case_t*2)  # unfolded height — MEASURE CASED
+    phone_t: float = 7.96  # unfolded thickness — MEASURE CASED
+    coil_dx: float = 41.9  # coil center off phone centerline — CALIBRATE
+    coil_dy: float = 77.52  # coil center above phone bottom edge — CALIBRATE
+    puck_d: float = 56.25  # Jsaux puck diameter — CALIBRATE
+    puck_t: float = 6.8  # Jsaux puck thickness — CALIBRATE
     puck_clear: float = 0.3  # pocket radial clearance — fit test
     # -- back keep-outs: raised things on the payload back that nothing may
     #    touch. float_h must exceed every *_h below (+ margin), or that
     #    keep-out gets a relief cut. --
-    cam_bar_h: float = 2.5  # camera bar proud of CASE back — MEASURE
+    cam_bar_w: float = 54.3
+    cam_bar_h: float = 42.4
+    cam_bar_d: float = 1.5  # camera bar proud of CASE back — MEASURE
+    cam_bar_dx: float = 26.45  # camera bar centerline from left case edge
+    cam_bar_dy: float = 21.8  # camera bar centerline from top case edge
     hinge_cover_dx: float = 0.0  # hinge-cover strip center off hinge line — MEASURE which half it parks on unfolded
-    hinge_cover_w: float = 22.0  # hinge-cover strip width — MEASURE
-    hinge_cover_h: float = 2.0  # hinge-cover proud of case back — MEASURE
+    hinge_cover_w: float = 16.3  # hinge-cover strip width — MEASURE
+    hinge_cover_h: float = phone_h  # hinge-cover height — MEASURE
+    hinge_cover_d: float = 2.42  # hinge-cover proud of case back
     float_h: float = 3.0  # puck face proud of dock face; >= max(keep-out h) + margin. Electrically free — puck touches the case back regardless.
     chin_lip: float = 8.0  # chin height up the phone face
     chin_depth: float = 10.0  # chin shelf reach; derive: float_h + phone_t + ~1.5 catch margin
@@ -142,8 +148,29 @@ def interface_features(p: Params) -> tuple[list[cq.Solid], list[cq.Solid]]:
     nothing may touch: contact footprints (spacer pad!) must avoid them
     in x-y, and float_h must exceed their heights in z.
     """
-    raise NotImplementedError("model interface_features() for pixelfold_standby_dock")
 
+    #  Keep-outs:
+    ## ko_cambar = cq.Workplane("XY").box(p.cam_bar_w, p.cam_bar_h, p.cam_bar_d).translate((p.cam_bar_dx, p.cam_bar_dy, 0))
+    ## ko_hinge  = cq.Workplane("XY").box(p.hinge_cover_w, p.hinge_cover_h, p.hinge_cover_d).translate((p.hinge_cover_dx, 0, p.hinge_cover_d))
+    ## keepouts = [
+    ##    ko_cambar, ko_hinge
+    ## ]
+    adds = []
+    cuts = []
+
+
+    puck_origin = (p.coil_dx, p.coil_dy, 0)
+    puck_r = p.puck_d/2
+    puck_boss = cq.Workplane("XY", origin=puck_origin).circle(puck_r + p.puck_clear).extrude(p.puck_t).val()
+    adds.append(puck_boss)
+
+    puck_cutout = cq.Workplane("XY", origin=puck_origin).circle(puck_r).extrude(p.puck_d).val()
+    cuts.append(puck_cutout)
+
+    return (
+        adds,
+        cuts
+    )
 
 def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()

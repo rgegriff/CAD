@@ -35,9 +35,11 @@ def build(p: Params | None = None) -> cq.Workplane:
     # Plate spans the phone width and reaches from just below the chin to
     # just past the top of the puck ring, in the interface's face-local
     # frame (origin: phone centerline at the phone's bottom edge).
+
+    # Nevermind, that's silly; Lets just let the plate span the phone's whole height
     w = d.phone_w + 2 * p.margin
     y0 = -p.margin
-    y1 = d.coil_dy + d.puck_d / 2 + p.margin
+    y1 = d.phone_h + 2 * p.margin
     plate = (
         cq.Workplane("XY")
         .center(0, (y0 + y1) / 2)

@@ -249,7 +249,7 @@ class Params:
     bar_z0: float = 53.07        # bar bottom (reference frame, keep)
     bar_z1: float = 62.07        # bar top
     bar_x0: float = -34.86       # left end (45deg chamfered)
-    bar_y: tuple = (-12.0, -4.0)  # bar straddles the wheel line, back half
+    bar_y: tuple = (-12.0, -4.5)  # bar straddles the wheel line, back half
     # -- column / channel --
     web_x: tuple = (22.10, 26.15)   # channel left wall faces
     wall_x: tuple = (22.10, 34.86)  # swept front wall span
