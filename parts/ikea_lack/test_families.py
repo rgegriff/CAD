@@ -28,7 +28,17 @@ EXPECTED = {
     "grip_cover": (20.0, 20.0, 4.0),
     "doorstop": (50.8, 15.0, 14.0),
     "hinge": (35.0, 25.0, 9.0),
+    "grip": (120.0, 23.0, 20.0),
+    "led_mount": (205.0, 19.25, 31.5),
+    "top_panel_holder": (55.0, 55.0, 6.0),
+    "acrylic_glass_cornerpart": (25.0, 25.0, 9.0),
+    "cornerpart_rear": (78.0, 42.0, 78.0),
+    "cornerpart_w_hinge": (78.0, 42.0, 53.0),
+    "top_panel_cornerpart": (70.0, 70.0, 70.0),
 }
+
+# families shipping a second hand from one model rather than a second STL
+MIRRORED = ("cornerpart_w_hinge", "top_panel_cornerpart")
 
 
 def _built():
@@ -81,6 +91,27 @@ def test_slot_carriers_track_the_stock():
     s = Spec()
     s.mat.panel_t += 1.0
     assert s.holder_h > base, "holder height must grow with thicker stock"
+
+
+@pytest.mark.parametrize("name", MIRRORED)
+def test_mirror_is_generated_not_modelled(name):
+    """The donor ships mirrored twins as separate STLs; we mirror one model."""
+    mod = importlib.import_module(f"parts.ikea_lack.{name}")
+    a, b = mod.build().val(), mod.mirrored().val()
+    assert b.isValid()
+    assert b.Volume() == pytest.approx(a.Volume(), rel=1e-6)
+    abb, bbb = a.BoundingBox(), b.BoundingBox()
+    assert (bbb.xlen, bbb.ylen, bbb.zlen) == pytest.approx(
+        (abb.xlen, abb.ylen, abb.zlen)
+    )
+
+
+def test_every_donor_family_is_modelled():
+    """All 13 IL2 families, not just the easy ones."""
+    from parts.ikea_lack.lack import DONOR_STL
+
+    missing = set(DONOR_STL) - set(EXPECTED)
+    assert not missing, f"donor families still unmodelled: {sorted(missing)}"
 
 
 def test_no_family_leaves_a_magnet_proud():
