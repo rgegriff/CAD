@@ -2,6 +2,7 @@ package dev.rgegriff.cadcompanion.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,7 +35,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -45,16 +48,23 @@ import androidx.core.view.WindowInsetsControllerCompat
 import dev.rgegriff.cadcompanion.data.CadApi
 import dev.rgegriff.cadcompanion.data.CadApiHttpException
 import dev.rgegriff.cadcompanion.data.GlbCache
+import dev.rgegriff.cadcompanion.data.GlbMesh
+import dev.rgegriff.cadcompanion.data.GlbMeshParser
 import dev.rgegriff.cadcompanion.data.SceneErrorBody
 import dev.rgegriff.cadcompanion.data.ServeSocket
 import dev.rgegriff.cadcompanion.data.json
 import io.github.sceneview.Scene
 import io.github.sceneview.math.Position
 import io.github.sceneview.node.ModelNode
+import io.github.sceneview.node.Node
+import io.github.sceneview.node.SphereNode
 import io.github.sceneview.rememberCameraNode
 import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberModelLoader
 import io.github.sceneview.rememberNodes
+import io.github.sceneview.rememberView
+import io.github.sceneview.utils.screenToRay
+import io.github.sceneview.utils.worldToScreen
 import kotlinx.coroutines.CancellationException
 import java.nio.ByteBuffer
 
@@ -76,6 +86,12 @@ fun ViewerScreen(part: String) {
     val cameraNode = rememberCameraNode(engine) {
         position = Position(z = 3.0f)
     }
+    // Held explicitly (rather than left to Scene()'s own default) so measure's tap handler can
+    // reach it for screenToRay/worldToScreen — see io.github.sceneview.utils.View.kt (verified
+    // against the 2.2.1 sources): both are synchronous coordinate queries against the SAME
+    // camera the manipulator drives, not part of the gesture system, so hoisting this doesn't
+    // touch orbit/pan/zoom at all.
+    val filamentView = rememberView(engine)
     val childNodes = rememberNodes()
     var status by remember { mutableStateOf<String?>("loading…") }
     var traceback by remember { mutableStateOf<String?>(null) }
@@ -92,11 +108,32 @@ fun ViewerScreen(part: String) {
     val socket = remember { ServeSocket(Prefs.serverUrl(context)!!) }
     val connected by socket.connected.collectAsState()
 
+    // Measure: armed is a plain user toggle (persists across mode switches — measure "works in
+    // every mode" per spec). tapState is the two-tap progress/readout; it resets (fresh Idle) on
+    // reload/mode/part per the measure contract by being keyed on exactly those three. plainMesh
+    // + anchorNode are the CPU-hit-testing counterparts of the Plain path's single ModelNode
+    // (Scene/Overage's per-element meshes+anchor live in elementStates instead — see below).
+    var measureArmed by remember { mutableStateOf(false) }
+    var tapState by remember(part, reload, mode) { mutableStateOf<Measure.TapState>(Measure.TapState.Idle) }
+    var plainMesh by remember { mutableStateOf<GlbMesh?>(null) }
+    // The node whose scale+position IS the shared model->world transform (Plain's own node, or
+    // Scene/Overage's anchor element — Task 5's "every element copies the anchor's transform").
+    // Only ever read for .scale/.position; never mutated here.
+    var anchorNode by remember { mutableStateOf<Node?>(null) }
+    // Marker nodes (small spheres at each tapped point) tracked separately from elementStates/
+    // childNodes' model nodes so teardownCurrentModel() can destroy them without touching
+    // scene-element bookkeeping, and so they survive independently of which mode built the scene.
+    val measureMarkerNodes = remember { mutableStateListOf<Node>() }
+
     // Destroys whatever model(s) currently occupy the scene, regardless of which mode built
     // them. Scene/Overage leftovers are tracked in elementStates (covers hidden/disabled
     // elements childNodes never saw); a bare Plain node is only ever in childNodes. Exactly one
-    // destroy() per node either way.
+    // destroy() per node either way. Also always sweeps measure markers first — they're never in
+    // elementStates, so without this they'd be silently dropped (not destroyed) by the
+    // childNodes.clear() below on every reload/mode switch, leaking a Filament entity per marker.
     fun teardownCurrentModel() {
+        measureMarkerNodes.forEach { childNodes -= it; it.destroy() }
+        measureMarkerNodes.clear()
         if (elementStates.isNotEmpty()) {
             elementStates.forEach { it.node.destroy() }
             elementStates.clear()
@@ -165,12 +202,16 @@ fun ViewerScreen(part: String) {
         }
         runCatching {
             val instance = modelLoader.createModelInstance(ByteBuffer.wrap(bytes))
+            val mesh = GlbMeshParser.parse(bytes) // same bytes the ModelNode below renders
             teardownCurrentModel()  // release prior model's Filament entity (plain or leftover scene)
-            childNodes += ModelNode(
+            val node = ModelNode(
                 modelInstance = instance,
                 scaleToUnits = 2.0f,
                 centerOrigin = Position(0f),
             )
+            childNodes += node
+            anchorNode = node
+            plainMesh = mesh
         }.onSuccess { status = null }
             .onFailure { status = "failed to load model: ${it.message}" }
     }
@@ -198,7 +239,8 @@ fun ViewerScreen(part: String) {
                         "not a GLB payload for '${info.key}' (${bytes.size} bytes)"
                     }
                     val instance = modelLoader.createModelInstance(ByteBuffer.wrap(bytes))
-                    partiallyLoaded += SceneElementState(info, ModelNode(modelInstance = instance))
+                    val mesh = GlbMeshParser.parse(bytes) // same bytes the ModelNode below renders
+                    partiallyLoaded += SceneElementState(info, ModelNode(modelInstance = instance), mesh)
                 }
             }
             result.onSuccess {
@@ -217,6 +259,7 @@ fun ViewerScreen(part: String) {
                         el.node.scale = sceneScale
                         el.node.position = scenePosition
                     }
+                    anchorNode = anchor.node // measure's shared model->world transform source
                 }
                 elementStates.addAll(partiallyLoaded)
                 partiallyLoaded.filter { it.enabled }.forEach { childNodes += it.node }
@@ -246,6 +289,76 @@ fun ViewerScreen(part: String) {
         }
     }
 
+    // Measure math glue below is intentionally thin and NOT unit-tested — it needs a live
+    // Filament View/camera. The actual math (ray-triangle, vertex snap, mm deltas, the two-tap
+    // state machine) is pure and JVM-tested in ui/Measure.kt; this is just wiring.
+
+    // Which meshes are tappable right now: Plain has exactly one (or none, mid-load); Scene/
+    // Overage is whatever the tree sheet currently has enabled (toggling is instant, no refetch,
+    // so this always reflects the live checkbox state).
+    fun currentMeasureMeshes(): List<GlbMesh> =
+        if (mode is ViewerMode.Plain) listOfNotNull(plainMesh) else elementStates.filter { it.enabled }.map { it.mesh }
+
+    // The shared model->world transform (uniform scale + translation, no rotation — see Task 5),
+    // read straight off whichever node anchors the current scene.
+    fun currentTransform(): Pair<Float, Measure.Vec3>? {
+        val node = anchorNode ?: return null
+        val scale = node.scale
+        val position = node.position
+        return scale.x to Measure.Vec3(position.x, position.y, position.z)
+    }
+
+    // Tap (raw device px — same space Compose's tap Offset and Filament's screenToRay/
+    // worldToScreen already share, so no conversion needed there) -> a model-space (real mm)
+    // point, snapped to the nearest mesh vertex within snapRadiusPx if one's close enough. Null
+    // if nothing's loaded yet or the tap didn't hit any currently-visible surface (a miss is a
+    // no-op — it doesn't advance the two-tap state).
+    fun resolveTap(xPx: Float, yPx: Float, snapRadiusPx: Float): Measure.Vec3? = runCatching {
+        val (scale, translation) = currentTransform() ?: return@runCatching null
+        val meshes = currentMeasureMeshes()
+        if (meshes.isEmpty()) return@runCatching null
+        val filRay = filamentView.screenToRay(xPx, yPx)
+        val worldRay = Measure.Ray3(
+            origin = Measure.Vec3(filRay.origin.x, filRay.origin.y, filRay.origin.z),
+            direction = Measure.Vec3(filRay.direction.x, filRay.direction.y, filRay.direction.z),
+        )
+        val modelRay = Measure.worldRayToModel(worldRay, scale, translation)
+        val (hit, hitMesh) = Measure.raycastMeshes(modelRay, meshes) ?: return@runCatching null
+        val vertex = Measure.nearestVertex(hit.point, hitMesh)
+        val vertexWorld = Measure.modelToWorld(vertex, scale, translation)
+        val vertexScreen = filamentView.worldToScreen(Position(vertexWorld.x, vertexWorld.y, vertexWorld.z))
+        val snapped = Measure.shouldSnap(
+            Measure.Vec2(xPx, yPx),
+            Measure.Vec2(vertexScreen.x, vertexScreen.y),
+            snapRadiusPx,
+        )
+        if (snapped) vertex else hit.point
+    }.getOrNull()
+
+    // Marker spheres reactively follow tapState: tear down whatever's currently shown, then
+    // build one per current point (0, 1, or 2). Firing on every tapState change also covers the
+    // reset-to-Idle a reload/mode/part change produces (tapState is keyed on exactly those three
+    // above) — redundant with teardownCurrentModel()'s own marker sweep on that path, but
+    // destroying an already-empty measureMarkerNodes is a harmless no-op, so the two never
+    // conflict regardless of which runs first.
+    LaunchedEffect(tapState) {
+        measureMarkerNodes.forEach { childNodes -= it; it.destroy() }
+        measureMarkerNodes.clear()
+        val (scale, translation) = currentTransform() ?: return@LaunchedEffect
+        val points = when (val s = tapState) {
+            is Measure.TapState.Idle -> emptyList()
+            is Measure.TapState.OnePoint -> listOf(s.p)
+            is Measure.TapState.TwoPoints -> listOf(s.p1, s.p2)
+        }
+        points.forEach { modelPoint ->
+            val worldPoint = Measure.modelToWorld(modelPoint, scale, translation)
+            val marker = SphereNode(engine = engine, radius = 0.025f)
+            marker.position = Position(worldPoint.x, worldPoint.y, worldPoint.z)
+            measureMarkerNodes += marker
+            childNodes += marker
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Scene(
             modifier = Modifier.fillMaxSize(),
@@ -253,7 +366,27 @@ fun ViewerScreen(part: String) {
             modelLoader = modelLoader,
             cameraNode = cameraNode,
             childNodes = childNodes,
+            view = filamentView,
         )
+        // Tap-only overlay, composed ONLY while measure is armed (so it's provably inert — no
+        // pointerInput at all — the rest of the time) and BEFORE every other overlay below in
+        // this Box, so those higher-z controls (dock toggle, mode chips, tree button) get first
+        // refusal on any tap landing on them; only taps that reach the empty 3D viewport fall
+        // through to detectTapGestures here. Drags/pinches are untouched — detectTapGestures only
+        // recognizes short, low-movement presses, so the camera manipulator (which owns the
+        // SceneView's own touch handling underneath, entirely outside Compose's pointer input
+        // pipeline) keeps orbit/pan/zoom exactly as before.
+        if (measureArmed) {
+            val snapRadiusPx = with(LocalDensity.current) { 24.dp.toPx() }
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val point = resolveTap(offset.x, offset.y, snapRadiusPx) ?: return@detectTapGestures
+                        tapState = Measure.advanceTap(tapState, point)
+                    }
+                },
+            )
+        }
         status?.let { Text(it, Modifier.align(Alignment.Center).padding(16.dp)) }
         Text(
             "⛶",
@@ -297,7 +430,27 @@ fun ViewerScreen(part: String) {
                     if (mode !is ViewerMode.Plain) {
                         AssistChip(onClick = { treeSheetOpen = true }, label = { Text("tree") })
                     }
+                    AssistChip(
+                        onClick = { measureArmed = !measureArmed },
+                        label = { Text(if (measureArmed) "✓ Measure" else "Measure") },
+                    )
                 }
+            }
+            // Shown regardless of dock, like errorBanner/traceback below — a docked phone at a
+            // workbench should still show the readout. Not cleared by disarming measure (only
+            // reload/mode/part reset tapState, per the spec's measure contract) so toggling
+            // Measure off to freely orbit doesn't lose the last reading.
+            val currentTapState = tapState
+            if (currentTapState is Measure.TapState.TwoPoints) {
+                val result = Measure.measure(currentTapState.p1, currentTapState.p2)
+                Text(
+                    "%.2f mm   ΔX %.2f  ΔY %.2f  ΔZ %.2f".format(
+                        result.distanceMm, result.dx, result.dy, result.dz,
+                    ),
+                    Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(12.dp),
+                )
             }
             errorBanner?.let {
                 Text(

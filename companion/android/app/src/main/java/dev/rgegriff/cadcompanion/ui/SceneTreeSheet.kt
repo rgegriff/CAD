@@ -25,17 +25,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import dev.rgegriff.cadcompanion.data.GlbMesh
 import dev.rgegriff.cadcompanion.data.SceneElementInfo
 import io.github.sceneview.node.ModelNode
 
 /**
- * One loaded scene element: its manifest info + its ModelNode.
+ * One loaded scene element: its manifest info + its ModelNode + its parsed triangle mesh (for
+ * measure's ray-triangle hit testing — see ui/Measure.kt).
  *
  * [enabled] is the *displayed* state (may diverge from [info].enabled once the user toggles
  * it in the tree sheet); it drives childNodes membership. The node is loaded regardless of
  * enabled so toggling is instant — no refetch.
  */
-class SceneElementState(val info: SceneElementInfo, val node: ModelNode) {
+class SceneElementState(val info: SceneElementInfo, val node: ModelNode, val mesh: GlbMesh) {
     var enabled by mutableStateOf(info.enabled)
 }
 
