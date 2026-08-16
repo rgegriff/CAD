@@ -173,4 +173,77 @@ class MeasureTest {
         val afterThird = Measure.advanceTap(afterSecond, p3)
         assertEquals(TapState.OnePoint(p3), afterThird)
     }
+
+    @Test
+    fun composed_pipeline_worldRay_to_measure_with_nontrivial_transform() {
+        // Full resolveTap()-shaped pipeline in one test: world ray -> worldRayToModel ->
+        // raycastMesh -> advanceTap (the real two-tap state machine) -> measure(), for TWO taps,
+        // through a NON-trivial shared transform (scale != 1 AND translation != 0) so this can't
+        // pass via an identity-transform shortcut the way the smaller focused tests above could.
+        //
+        // Mesh: a 10x10 quad in the model-space z=0 plane, split into two triangles.
+        //   v0=(0,0,0) v1=(10,0,0) v2=(10,10,0) v3=(0,10,0)
+        //   triangle0=(v0,v1,v2), triangle1=(v0,v2,v3)
+        val mesh = GlbMesh(
+            positions = floatArrayOf(
+                0f, 0f, 0f,
+                10f, 0f, 0f,
+                10f, 10f, 0f,
+                0f, 10f, 0f,
+            ),
+            indices = intArrayOf(0, 1, 2, 0, 2, 3),
+        )
+
+        // Shared transform (Task 5's anchor scale/position): worldPos = modelPos*scale + translation.
+        val scale = 2f
+        val translation = Vec3(1f, 2f, 3f)
+
+        // Tap A targets triangle0's centroid in model space — (0,0)+(10,0)+(10,10) / 3 =
+        // (20/3, 10/3, 0) — strictly interior, no vertex-snap ambiguity. Its world position is
+        // modelPos*scale+translation: worldA = (20/3*2+1, 10/3*2+2, 0*2+3) = (43/3, 26/3, 3).
+        // The ray comes straight down the world Z axis from above that point.
+        val worldRayA = Ray3(origin = Vec3(43f / 3f, 26f / 3f, 23f), direction = Vec3(0f, 0f, -1f))
+
+        // Tap B targets triangle1's centroid — (0,0)+(10,10)+(0,10) / 3 = (10/3, 20/3, 0) ->
+        // worldB = (10/3*2+1, 20/3*2+2, 3) = (23/3, 46/3, 3).
+        val worldRayB = Ray3(origin = Vec3(23f / 3f, 46f / 3f, 23f), direction = Vec3(0f, 0f, -1f))
+
+        // --- the real pipeline, step by step ---
+        val modelRayA = Measure.worldRayToModel(worldRayA, scale, translation)
+        val hitA = Measure.raycastMesh(modelRayA, mesh)
+        assertNotNull("tap A should hit triangle0", hitA)
+
+        val modelRayB = Measure.worldRayToModel(worldRayB, scale, translation)
+        val hitB = Measure.raycastMesh(modelRayB, mesh)
+        assertNotNull("tap B should hit triangle1", hitB)
+
+        // Both taps land exactly on the centroids aimed at — no vertex-snap involved here, this
+        // exercises the raw-hit branch of resolveTap (a tap that misses the snap radius); snap
+        // itself is covered separately by nearestVertex_/shouldSnap_ above.
+        assertEquals(20f / 3f, hitA!!.point.x, 1e-3f)
+        assertEquals(10f / 3f, hitA.point.y, 1e-3f)
+        assertEquals(0f, hitA.point.z, 1e-3f)
+        assertEquals(10f / 3f, hitB!!.point.x, 1e-3f)
+        assertEquals(20f / 3f, hitB.point.y, 1e-3f)
+        assertEquals(0f, hitB.point.z, 1e-3f)
+
+        // Two-tap state machine, exactly as ViewerScreen's tap handler drives it.
+        var tapState: TapState = TapState.Idle
+        tapState = Measure.advanceTap(tapState, hitA.point)
+        tapState = Measure.advanceTap(tapState, hitB.point)
+        val twoPoints = tapState as? TapState.TwoPoints
+        assertNotNull(twoPoints)
+
+        val result = Measure.measure(twoPoints!!.p1, twoPoints.p2)
+
+        // Hand-computed expected values (p1 = hitA = (20/3, 10/3, 0), p2 = hitB = (10/3, 20/3, 0)):
+        //   dx = 10/3 - 20/3 = -10/3 ≈ -3.3333333
+        //   dy = 20/3 - 10/3 =  10/3 ≈  3.3333333
+        //   dz = 0 - 0 = 0
+        //   distance = sqrt(dx^2 + dy^2 + dz^2) = sqrt(2 * (10/3)^2) = (10/3)*sqrt(2) ≈ 4.7140452
+        assertEquals(-10f / 3f, result.dx, 1e-3f)
+        assertEquals(10f / 3f, result.dy, 1e-3f)
+        assertEquals(0f, result.dz, 1e-3f)
+        assertEquals(4.7140452f, result.distanceMm, 1e-3f)
+    }
 }
