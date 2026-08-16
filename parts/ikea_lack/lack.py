@@ -135,8 +135,14 @@ class Fits:
 
     # acrylic panel in its slot   (donor: 0.00 — a 3.00 slot for a 3 mm sheet)
     panel_clr: float = 0.60
-    panel_flare: float = 0.60    # extra width at the mouth, as a lead-in
+    panel_flare: float = 0.60    # TOTAL extra width at the mouth, both walls
     panel_slot_d: float = 5.0    # how deep the sheet sits in the slot
+    flare_angle: float = 15.0    # lead-in, degrees off the slot axis. The
+    # donor's was ~4–6°, which is draft rather than lead-in, and it spent
+    # 3–4 of the 5 mm slot on taper — leaving barely 1 mm where both walls
+    # run parallel. 15° over ~1.1 mm keeps ~3.9 mm of parallel engagement.
+
+    csink_angle: float = 82.0    # wood-screw countersink included angle
 
     # magnet in its pocket        (donor: pocket depth 2.00–2.20 for a 2.0 magnet)
     magnet_clr: float = 0.40     # diametral
@@ -277,6 +283,9 @@ DONOR_FITS = {
     "nut_recess": 8.00,            # in grip
     "holder_h": 20.00,             # holder profile height, for that 3 mm sheet
     "holder_screw_z": 14.50,       # screw centre, down from the profile top
+    "leg_socket": 50.00,           # connector arm 53 - 3 wall — nominal leg,
+                                   # so the leg wrap is zero-clearance too
+    "connector_arm": 53.00,
 }
 
 # name -> (x, y, z) bounding box of the donor STL, mm. Sanity gate for a
