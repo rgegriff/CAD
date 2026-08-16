@@ -78,6 +78,8 @@ def test_real_parts_still_discovered():
     """The repo's own parts must survive the nested-discovery change."""
     found = registry.discover_parts()
     assert "ikea_lack.coupon" in found
-    assert "ikea_lack" not in found, "the system package is not itself a part"
+    # ikea_lack itself is a part too — its build() lays out the whole system
+    assert "ikea_lack" in found
+    assert "ikea_lack.lack" not in found, "the facts module is not a part"
     # a known pre-existing part is untouched
     assert "mk3s_motor_plate" in found

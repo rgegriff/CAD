@@ -38,7 +38,11 @@ from .lack import (
 __all__ = [
     "SPEC", "Spec", "Table", "Materials", "Fits", "Hardware", "Profile",
     "DONOR_FITS", "DONOR_BBOX", "donor", "inch", "FAMILIES",
+    "build", "families", "status",
 ]
+
+# gap between families in the laid-out build(), mm
+LAYOUT_GAP = 20.0
 
 # family -> (printed qty, what it does, phase)
 #
@@ -61,6 +65,72 @@ FAMILIES = {
     "led_mount":                (6,  "LED strip channel, 205 long",               5),
     "connector_base_tabletop":  (4,  "IL2 only: joins upper legs to lower top",   5),
 }
+
+
+def _phase_order(item):
+    name, (_qty, _what, phase) = item
+    return (phase, name)
+
+
+def _bbox(obj):
+    """Bounding box of a Workplane, counting every solid on the stack."""
+    import cadquery as cq
+
+    vals = obj.vals()
+    shape = vals[0] if len(vals) == 1 else cq.Compound.makeCompound(vals)
+    return shape.BoundingBox()
+
+
+def families() -> list[tuple[str, "object"]]:
+    """Every family that currently builds, in phase order.
+
+    Skips families with no module yet and stubs that raise
+    NotImplementedError. Anything else propagates on purpose — a family
+    that's genuinely broken should stop the build, not quietly drop out of
+    the assembly and let you think it's fine. Use `status()` for the
+    tolerant view.
+    """
+    import importlib
+
+    out = []
+    for name, _meta in sorted(FAMILIES.items(), key=_phase_order):
+        try:
+            mod = importlib.import_module(f"parts.ikea_lack.{name}")
+        except (ImportError, ModuleNotFoundError):
+            continue
+        try:
+            obj = mod.build()
+        except NotImplementedError:
+            continue
+        if obj is not None and obj.vals():
+            out.append((name, obj))
+    return out
+
+
+def build():
+    """Every modelled family, laid out in a row — the system as it stands.
+
+    Not the assembled enclosure yet. Placing parts where they actually live
+    needs the cornerparts, since those fix where the panels sit; until they
+    land this is a contact sheet, so `cad show ikea_lack` shows the whole
+    system as it grows. Laid out along +X in phase order, each part dropped
+    onto Z=0 so nothing floats.
+    """
+    import cadquery as cq
+
+    built = families()
+    if not built:
+        raise NotImplementedError(
+            "no ikea_lack family builds yet — start with ikea_lack.coupon"
+        )
+
+    out = cq.Workplane("XY")
+    x = 0.0
+    for _name, obj in built:
+        bb = _bbox(obj)
+        out = out.add(obj.translate((x - bb.xmin, -bb.ymin, -bb.zmin)))
+        x += bb.xlen + LAYOUT_GAP
+    return out
 
 
 def status() -> str:

@@ -189,3 +189,55 @@ def test_donor_paths_resolve():
 def test_donor_lookup_rejects_unknown_family():
     with pytest.raises(KeyError):
         donor("no_such_part")
+
+
+# ---------------------------------------------------------------------------
+# the system assembly
+# ---------------------------------------------------------------------------
+
+
+def test_families_only_returns_what_builds():
+    from parts.ikea_lack import families
+
+    names = [n for n, _ in families()]
+    assert set(names) <= set(FAMILIES), "families() invented a part"
+    assert len(set(names)) == len(names), "a family appeared twice"
+    for _n, obj in families():
+        assert obj.vals(), "families() returned an empty build"
+
+
+def test_build_lays_out_every_built_family():
+    import cadquery as cq
+
+    from parts.ikea_lack import LAYOUT_GAP, build, families
+
+    built = families()
+    if not built:
+        pytest.skip("no family builds yet")
+
+    w = build()
+    vals = w.vals()
+    shape = vals[0] if len(vals) == 1 else cq.Compound.makeCompound(vals)
+    bb = shape.BoundingBox()
+
+    assert bb.zmin == pytest.approx(0.0, abs=1e-6), "parts must sit on Z=0"
+    assert bb.xmin == pytest.approx(0.0, abs=1e-6), "layout starts at the origin"
+
+    # laid out along X, so the span is at least the widest single part
+    widest = max(
+        (o.vals()[0] if len(o.vals()) == 1 else cq.Compound.makeCompound(o.vals()))
+        .BoundingBox().xlen
+        for _n, o in built
+    )
+    assert bb.xlen >= widest - 1e-6
+    if len(built) > 1:
+        assert bb.xlen >= widest + LAYOUT_GAP, "families must not overlap"
+
+
+def test_build_is_skippable_while_nothing_is_modelled(monkeypatch):
+    """cad build tolerates NotImplementedError — build() must use it."""
+    import parts.ikea_lack as il
+
+    monkeypatch.setattr(il, "families", lambda: [])
+    with pytest.raises(NotImplementedError):
+        il.build()
