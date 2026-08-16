@@ -11,6 +11,13 @@ object Prefs {
     fun serverUrl(c: Context): String? = prefs(c).getString("server_url", null)
     fun saveServerUrl(c: Context, url: String) =
         prefs(c).edit().putString("server_url", url).apply()
+
+    // Stored as a string (not a Float) so the prefilled dialog text is exactly what the
+    // user typed last, with no float round-trip noise (e.g. 0.3f.toDouble() artifacts).
+    fun overageT(c: Context): Double =
+        prefs(c).getString("overage_t", null)?.toDoubleOrNull() ?: 0.3
+    fun saveOverageT(c: Context, t: Double) =
+        prefs(c).edit().putString("overage_t", t.toString()).apply()
 }
 
 @Composable

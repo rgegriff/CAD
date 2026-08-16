@@ -19,3 +19,7 @@ data class SceneElementInfo(
     val alpha: Double,
     val enabled: Boolean
 )
+
+/** Shape of the JSON body on scene-endpoint error responses (422/500 — see cadlib/serve.py). */
+@Serializable
+data class SceneErrorBody(val error: String? = null, val traceback: String? = null)
