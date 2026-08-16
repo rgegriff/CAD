@@ -76,3 +76,10 @@ Whole-branch review (both sides) with ledger triage; ONE fix dispatch; scoped re
 
 - Spec coverage: composer (T1), runner (T2), routes+invalidation (T3), data layer (T4), modes+tree UI (T5), measure (T6). Protocol/error shapes live in the spec to avoid drift — briefs must read it.
 - Type consistency: manifest field names match between spec, T2 output, and T4 DTOs; `SceneError` text matches the 422 body the app surfaces.
+
+---
+
+## Post-merge follow-ups (from the final review)
+
+- `cadlib/cli.py:8` eagerly imports `export`/`preview` (→ cadquery) at module level, so real `cad serve` startup still loads OCC despite serve.py/__init__ being clean — move those imports into the `cmd_*` bodies that use them (cli's own lazy style; `registry` is cadquery-free and can stay).
+- Deferred minors: see the SDD final-review triage (snap glancing-angle approximation, O(n) raycast allocations on ≥10⁵-tri parts, sequential element fetches, no app-side manifest cache, tree toggles reset on reload).
