@@ -13,7 +13,7 @@ import os
 import pytest
 
 from parts.ikea_lack import FAMILIES
-from parts.ikea_lack.lack import DONOR_BBOX, DONOR_FITS, DONOR_STL, Spec, donor
+from parts.ikea_lack.lack import DONOR_BBOX, DONOR_FITS, DONOR_STL, Spec, donor, inch
 
 
 # ---------------------------------------------------------------------------
@@ -21,16 +21,22 @@ from parts.ikea_lack.lack import DONOR_BBOX, DONOR_FITS, DONOR_STL, Spec, donor
 # ---------------------------------------------------------------------------
 
 
+def test_donor_slot_was_cut_at_zero_clearance():
+    """The bug being fixed: donor slot == the sheet it was drawn around.
+
+    Compares against the donor's *design* sheet, not whatever stock is
+    loaded in Materials now — those are different facts and conflating them
+    means this test breaks every time the shop changes.
+    """
+    assert DONOR_FITS["panel_slot"] == pytest.approx(DONOR_FITS["panel_t_design"])
+
+
 def test_acrylic_slot_clears_the_sheet():
-    """Donor cut 3.00 for a 3 mm sheet. Ours must actually clear it."""
+    """Whatever stock is configured, the slot must be wider than it."""
     s = Spec()
-    assert DONOR_FITS["panel_slot"] == pytest.approx(s.mat.panel_t), (
-        "donor slot should equal nominal sheet — that's the bug we're fixing"
-    )
     assert s.panel_slot > s.mat.panel_t, "slot must be wider than the sheet"
-    # cast acrylic sold as 3 mm commonly runs to 3.4
-    assert s.panel_slot >= 3.4, f"slot {s.panel_slot} won't take thick cast stock"
     assert s.panel_mouth > s.panel_slot, "mouth must flare for lead-in"
+    assert s.fit.panel_clr > 0
 
 
 def test_magnet_pocket_is_deeper_than_the_magnet():
@@ -91,15 +97,70 @@ def test_fits_are_independent_of_materials():
 def test_specs_do_not_share_state():
     """Two Specs must be independent — a mutable default would break this."""
     a, b = Spec(), Spec()
-    a.mat.panel_t = 6.0
-    assert b.mat.panel_t == 3.0
+    default_t = b.mat.panel_t
+    a.mat.panel_t = default_t + 2.0
+    assert b.mat.panel_t == default_t
     a.fit.panel_clr = 1.5
     assert b.fit.panel_clr != 1.5
+    a.prof.finger = 9.9
+    assert b.prof.finger != 9.9
 
 
 def test_leg_socket_wraps_the_leg():
     s = Spec()
     assert s.leg_socket > s.table.leg
+
+
+# ---------------------------------------------------------------------------
+# imperial stock, and what it does to the holder section
+# ---------------------------------------------------------------------------
+
+
+def test_inch_helper():
+    assert inch(1) == pytest.approx(25.4)
+    assert inch(5 / 32) == pytest.approx(3.96875)
+
+
+def test_donor_height_reproduces_the_donor_rim():
+    """Sanity: at the donor's own sheet, the derivation matches what he cut.
+
+    If this drifts, the Profile numbers were mis-measured — the whole
+    holder_h derivation rests on them.
+    """
+    s = Spec()
+    s.mat.panel_t = DONOR_FITS["panel_t_design"]
+    s.fit.panel_clr = 0.0
+    s.fit.panel_flare = DONOR_FITS["panel_mouth"] - DONOR_FITS["panel_slot"]
+    assert s.panel_mouth == pytest.approx(DONOR_FITS["panel_mouth"])
+    assert s.holder_rim_if_donor_height == pytest.approx(s.fit.boss_margin, abs=0.01)
+    assert s.holder_h == pytest.approx(DONOR_FITS["holder_h"], abs=0.01)
+
+
+def test_thicker_stock_squeezes_the_donor_screw_boss():
+    """The reason holder_h is derived: 4 mm stock thins the countersink rim."""
+    s = Spec()
+    assert s.mat.panel_t > DONOR_FITS["panel_t_design"], (
+        "this test is about stock thicker than the donor's"
+    )
+    assert s.holder_rim_if_donor_height < s.fit.boss_margin, (
+        "thicker sheet must eat into the boss if you keep the donor height"
+    )
+    assert s.holder_h > DONOR_FITS["holder_h"], "derived height must grow"
+
+
+def test_derived_height_restores_the_rim():
+    """holder_h exists so the rim stops depending on the stock."""
+    s = Spec()
+    for t in (3.0, inch(5 / 32), 4.5, 6.0):
+        s.mat.panel_t = t
+        boss = s.holder_h - 2 * s.prof.finger - s.panel_mouth
+        assert (boss - s.hw.csink_d) / 2 == pytest.approx(s.fit.boss_margin)
+
+
+def test_countersink_still_fits_the_profile_width():
+    """The boss is a height argument; the screw must also clear the back wall."""
+    s = Spec()
+    assert s.screw_hole < s.prof.back_wall + s.fit.panel_slot_d
 
 
 # ---------------------------------------------------------------------------

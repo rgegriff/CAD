@@ -35,26 +35,31 @@ from .lack import SPEC
 @dataclass
 class Params:
     # -- what we're calibrating against (from lack.SPEC) ------------------
-    panel_t: float = SPEC.mat.panel_t        # 3.0 nominal acrylic
+    panel_t: float = SPEC.mat.panel_t        # 3.969 — 1/4 in stock, actual 5/32
     magnet_d: float = SPEC.hw.magnet_d       # 10.0
     magnet_t: float = SPEC.hw.magnet_t       # 2.0
     screw_d: float = SPEC.hw.screw_d         # 3.5
     csink_d: float = SPEC.hw.csink_d         # 7.7
 
     # -- the columns to try ----------------------------------------------
-    panel_clr: tuple[float, ...] = (0.30, 0.60, 0.90)   # slot 3.3 / 3.6 / 3.9
+    panel_clr: tuple[float, ...] = (0.30, 0.60, 0.90)   # brackets Fits.panel_clr
     magnet_clr: tuple[float, ...] = (0.20, 0.40, 0.60)  # pocket 10.2 / 10.4 / 10.6
     screw_hole: tuple[float, ...] = (3.50, 4.00, 4.30)  # donor cut 3.50
     m4_hole: tuple[float, ...] = (4.00, 4.40)           # donor cut 4.00
     pin_bore: tuple[float, ...] = (4.20,)               # donor's 4.20 — confirm
 
-    # -- the glass-holder profile these slots live in (donor, measured) ---
-    prof_w: float = 8.0          # profile depth, back face to slot mouth
-    prof_h: float = 20.0         # profile height
-    back_wall: float = 3.0       # solid behind the slot
-    slot_depth: float = 5.0      # how far the sheet goes in
-    flare: float = 0.60          # extra width at the mouth, lead-in
+    # -- the glass-holder profile these slots live in (from lack.Profile) --
+    prof_w: float = SPEC.prof.width          # 8.0, back face to slot mouth
+    back_wall: float = SPEC.prof.back_wall   # 3.0, solid behind the slot
+    finger: float = SPEC.prof.finger         # 2.7, lip either side of the slot
+    slot_depth: float = SPEC.fit.panel_slot_d  # 5.0, how far the sheet goes in
+    flare: float = SPEC.fit.panel_flare      # 0.60, mouth lead-in
     seg_len: float = 30.0        # length of each test segment
+
+    # Profile height is DERIVED, not fixed at the donor's 20.0 — your stock
+    # is thicker than the 3 mm it was drawn for, and the wider slot would eat
+    # the screw boss underneath. See lack.Spec.holder_h.
+    prof_h: float = SPEC.holder_h
 
     # -- the plate that carries everything -------------------------------
     plate_t: float = 3.0

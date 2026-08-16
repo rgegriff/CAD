@@ -73,21 +73,51 @@ class Hardware:
 # ---------------------------------------------------------------------------
 
 
+def inch(x: float) -> float:
+    """Imperial stock in a metric model: inch(5 / 32) -> 3.969."""
+    return x * 25.4
+
+
 @dataclass
 class Materials:
-    """Sheet stock. `panel_t` is nominal — the *slot* is what gets clearance.
+    """Sheet stock. `panel_t` records the sheet — the *slot* gets the clearance.
 
-    Acrylic sold as "3 mm" is not 3 mm. Extruded runs ±0.2; cast runs wider
-    and is commonly 3.2–3.4. Leave `panel_t` at the nominal you ordered and
-    let `Fits.panel_clr` absorb the real stock, so the sheet size and the
-    slot fit stay separate ideas.
+    Sheet acrylic is badly labelled in both systems. "3 mm" cast commonly
+    runs 3.2–3.4, and imperial is worse: stock sold as 1/4 in can measure
+    5/32. Put the sheet's real thickness here, measured at several points
+    (it varies across a sheet) and rounded to the thickest reading. Then
+    `Fits.panel_clr` only has to cover that variance plus a sliding fit,
+    instead of also absorbing the label's optimism.
     """
 
-    panel_t: float = 3.0                      # acrylic / plexiglas nominal
+    panel_t: float = inch(5 / 32)   # 3.969 — 1/4 in stock, actual 5/32
     wood_t: float = 18.0                      # 15–22 acceptable per donor
+
+    # Cut sizes. Acrylic's expansion coefficient is ~70e-6/K, so a 444 mm
+    # panel grows past a millimetre if the enclosure runs 35 K over ambient
+    # — cut these a couple of mm under the slot-to-slot span, or a hot
+    # chamber will bow the panels. Thickness growth is negligible (~0.01),
+    # so this is a sheet-size concern, not a slot-width one.
     side_sheet: tuple[float, float] = (444.0, 442.0)   # x3
     door_sheet: tuple[float, float] = (444.0, 220.0)   # x2
     wood_strip: tuple[float, float, float] = (550.0, 55.0, 18.0)  # x4
+
+
+@dataclass
+class Profile:
+    """The acrylic-holder cross-section, measured off the donor.
+
+    Shared by every family that grips a panel — the glass holder, the top
+    holder, and both cornerparts all carry this same section. Only `height`
+    is a donor *value* rather than a donor constraint: see `Spec.holder_h`,
+    which derives it, because a thicker sheet grows the slot and squeezes
+    the screw boss below it.
+    """
+
+    width: float = 8.0        # back face to slot mouth: back_wall + slot depth
+    back_wall: float = 3.0    # solid behind the slot
+    finger: float = 2.7       # each lip either side of the slot
+    donor_height: float = 20.0    # what the donor cut, for a 3 mm sheet
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +150,7 @@ class Fits:
     # printing
     leg_clr: float = 0.40        # bracket wrapping a 50 mm leg, per side
     first_layer_squish: float = 0.0   # nudge if your first layer runs wide
+    boss_margin: float = 1.65    # material around a countersink, donor-measured
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +164,7 @@ class Spec:
     hw: Hardware = field(default_factory=Hardware)
     mat: Materials = field(default_factory=Materials)
     fit: Fits = field(default_factory=Fits)
+    prof: Profile = field(default_factory=Profile)
 
     # -- acrylic ----------------------------------------------------------
     @property
@@ -144,6 +176,38 @@ class Spec:
     def panel_mouth(self) -> float:
         """Slot width at the opening — the lead-in. Donor: 3.60."""
         return self.panel_slot + self.fit.panel_flare
+
+    # -- the holder section -----------------------------------------------
+    @property
+    def csink_boss_h(self) -> float:
+        """Height of material a countersunk wood screw needs to sit in.
+
+        The countersink is the widest thing in the section, so it — not the
+        3.5 mm shank — sets how much material has to live below the slot.
+        """
+        return self.hw.csink_d + 2 * self.fit.boss_margin
+
+    @property
+    def holder_h(self) -> float:
+        """Holder profile height: two fingers, the slot mouth, a screw boss.
+
+        Derived rather than fixed, because a thicker sheet widens the slot
+        and eats the boss from above. The donor cut 20.0 for a 3 mm sheet,
+        which left a 1.65 mm rim around the countersink; hold that rim and
+        the height follows the stock instead of silently thinning out.
+        """
+        return 2 * self.prof.finger + self.panel_mouth + self.csink_boss_h
+
+    @property
+    def holder_rim_if_donor_height(self) -> float:
+        """Rim left around the countersink if you keep the donor's 20.0.
+
+        Negative means the countersink breaks out of the part. Below about
+        0.8 you're down to two perimeters at a 0.4 nozzle — thin, on a strip
+        that gets screwed down fourteen times.
+        """
+        boss = self.prof.donor_height - 2 * self.prof.finger - self.panel_mouth
+        return (boss - self.hw.csink_d) / 2
 
     # -- magnets ----------------------------------------------------------
     @property
@@ -197,6 +261,7 @@ DONOR_DIR = os.path.expanduser(
 # The fits as the donor cut them. Kept so parts can be diffed against the
 # STL they replace, and so "what did we actually change" stays answerable.
 DONOR_FITS = {
+    "panel_t_design": 3.00,  # the sheet the donor was drawn around
     "panel_slot": 3.00,      # for a 3 mm sheet — zero clearance
     "panel_mouth": 3.60,
     "panel_slot_d": 5.00,
@@ -210,6 +275,8 @@ DONOR_FITS = {
     "pin_bore": 4.20,
     "hinge_knuckle_bore": 10.00,   # x 24.90 deep, in cornerpart_w_hinge
     "nut_recess": 8.00,            # in grip
+    "holder_h": 20.00,             # holder profile height, for that 3 mm sheet
+    "holder_screw_z": 14.50,       # screw centre, down from the profile top
 }
 
 # name -> (x, y, z) bounding box of the donor STL, mm. Sanity gate for a

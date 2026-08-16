@@ -11,7 +11,8 @@ zero clearance:
 
 | Interface | Donor | Here |
 |---|---|---|
-| acrylic slot | **3.00** mm for a 3 mm sheet | `panel_t + panel_clr` (3.60 default) |
+| acrylic slot | **3.00** mm for a 3 mm sheet | `panel_t + panel_clr` (4.57 on current stock) |
+| holder height | 20.0 fixed | `holder_h`, derived — grows with the stock |
 | magnet pocket depth | **2.00**–2.20 for a 2 mm magnet | `magnet_t + magnet_sink` (2.15), same both mates |
 | wood-screw hole | **3.50** for a 3.5 mm screw | `screw_d + screw_clr` (4.00) |
 | M4 hole | **4.00** | `m4 + m4_clr` (4.40) |
@@ -41,9 +42,20 @@ don't have to model all 12 families before the enclosure is usable.
 ## Re-cutting for different material
 
 ```python
-from parts.ikea_lack import SPEC
-SPEC.mat.panel_t = 4.0     # every slot-carrying family follows
+from parts.ikea_lack import SPEC, inch
+SPEC.mat.panel_t = inch(5 / 32)   # every slot-carrying family follows
 ```
+
+Current stock is 1/4 in acrylic that measures 5/32 (3.969) — sheet acrylic
+is badly labelled, so `panel_t` records what the calipers say, measured at
+several points and rounded up. `panel_clr` then only covers variance plus
+a sliding fit.
+
+Thicker stock has a knock-on the donor couldn't have: the wider slot eats
+the screw boss below it. At 3.969 the countersink rim on a 20 mm holder
+would drop from 1.65 mm to 0.87 — so `holder_h` is **derived**
+(2 fingers + slot mouth + countersink + 2 × `boss_margin`), giving 21.57
+and holding the rim constant whatever the stock.
 
 ## BOM (donor, IL2)
 

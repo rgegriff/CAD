@@ -21,11 +21,23 @@ Spec: docs/superpowers/specs/2026-08-16-ikea-lack-il2-design.md
 
 from __future__ import annotations
 
-from .lack import DONOR_BBOX, DONOR_FITS, SPEC, Fits, Hardware, Materials, Spec, Table, donor
+from .lack import (
+    DONOR_BBOX,
+    DONOR_FITS,
+    SPEC,
+    Fits,
+    Hardware,
+    Materials,
+    Profile,
+    Spec,
+    Table,
+    donor,
+    inch,
+)
 
 __all__ = [
-    "SPEC", "Spec", "Table", "Materials", "Fits", "Hardware",
-    "DONOR_FITS", "DONOR_BBOX", "donor", "FAMILIES",
+    "SPEC", "Spec", "Table", "Materials", "Fits", "Hardware", "Profile",
+    "DONOR_FITS", "DONOR_BBOX", "donor", "inch", "FAMILIES",
 ]
 
 # family -> (printed qty, what it does, phase)
