@@ -165,11 +165,25 @@ object Measure {
     fun shouldSnap(tapScreen: Vec2, vertexScreen: Vec2, maxRadiusPx: Float): Boolean =
         tapScreen.distanceTo(vertexScreen) <= maxRadiusPx
 
-    /** Distance + per-axis delta between two model-space (real mm) points. */
+    /**
+     * Distance + per-axis delta between two points, in real mm.
+     *
+     * Frame contract: [p1] and [p2] are **viewer-frame** (glTF Y-up) model-space points — the
+     * same space every other function in this file traffics in (raycastMesh hits, nearestVertex,
+     * worldRayToModel output, ...), since it's what's baked into the GLB vertex data. The server
+     * rotates CAD Z-up (x, y, z) -> glTF Y-up (x, z, -y) on export (`cadlib/glb.py`'s
+     * `_zup_to_yup`, a -90° rotation about X), so a raw viewer-frame delta would report ΔY where
+     * George's CAD source has ΔZ and vice versa. Distance is rotation-invariant (no conversion
+     * needed), but [MeasureResult.dx]/[dy]/[dz] are un-rotated back into the CAD frame the part
+     * was authored in before being returned — inverting (x, y, z) -> (x, z, -y) gives
+     * dx_cad = dx_view, dy_cad = -dz_view, dz_cad = dy_view. The ΔX/ΔY/ΔZ readout in
+     * ViewerScreen.kt is this CAD-frame result, so it matches what George dimensioned in source.
+     */
     fun measure(p1: Vec3, p2: Vec3): MeasureResult {
-        val dx = p2.x - p1.x
-        val dy = p2.y - p1.y
-        val dz = p2.z - p1.z
-        return MeasureResult(sqrt(dx * dx + dy * dy + dz * dz), dx, dy, dz)
+        val dxView = p2.x - p1.x
+        val dyView = p2.y - p1.y
+        val dzView = p2.z - p1.z
+        val distanceMm = sqrt(dxView * dxView + dyView * dyView + dzView * dzView)
+        return MeasureResult(distanceMm, dx = dxView, dy = -dzView, dz = dyView)
     }
 }

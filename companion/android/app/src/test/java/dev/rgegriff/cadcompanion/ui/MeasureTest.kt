@@ -149,12 +149,32 @@ class MeasureTest {
 
     @Test
     fun measure_reports_distance_and_deltas() {
-        // 3-4-5 right triangle.
+        // 3-4-5 right triangle in VIEWER frame: p1=(0,0,0), p2=(3,4,0) ->
+        // (dxView, dyView, dzView) = (3, 4, 0). CAD-frame conversion
+        // (dx_cad = dx_view, dy_cad = -dz_view, dz_cad = dy_view):
+        //   dx_cad = 3, dy_cad = -0 = 0, dz_cad = 4.
+        // distance is rotation-invariant, still sqrt(3^2+4^2+0^2) = 5.
         val result = Measure.measure(Vec3(0f, 0f, 0f), Vec3(3f, 4f, 0f))
         assertEquals(5f, result.distanceMm, 1e-5f)
         assertEquals(3f, result.dx, 1e-5f)
-        assertEquals(4f, result.dy, 1e-5f)
-        assertEquals(0f, result.dz, 1e-5f)
+        assertEquals(0f, result.dy, 1e-5f)
+        assertEquals(4f, result.dz, 1e-5f)
+    }
+
+    @Test
+    fun measure_converts_viewer_frame_deltas_to_cad_frame() {
+        // Dedicated conversion-contract test, isolated from any raycast/snap machinery: a clean
+        // (1, 2, 3) viewer-frame delta so each axis's remap is unambiguous.
+        // p1=(0,0,0), p2=(1,2,3) [viewer frame] -> (dxView, dyView, dzView) = (1, 2, 3).
+        // dx_cad = dx_view = 1
+        // dy_cad = -dz_view = -3
+        // dz_cad = dy_view = 2
+        val result = Measure.measure(Vec3(0f, 0f, 0f), Vec3(1f, 2f, 3f))
+        assertEquals(1f, result.dx, 1e-5f)
+        assertEquals(-3f, result.dy, 1e-5f)
+        assertEquals(2f, result.dz, 1e-5f)
+        // distance unaffected by the frame: sqrt(1^2+2^2+3^2) = sqrt(14).
+        assertEquals(kotlin.math.sqrt(14f), result.distanceMm, 1e-5f)
     }
 
     @Test
@@ -236,14 +256,22 @@ class MeasureTest {
 
         val result = Measure.measure(twoPoints!!.p1, twoPoints.p2)
 
-        // Hand-computed expected values (p1 = hitA = (20/3, 10/3, 0), p2 = hitB = (10/3, 20/3, 0)):
-        //   dx = 10/3 - 20/3 = -10/3 ≈ -3.3333333
-        //   dy = 20/3 - 10/3 =  10/3 ≈  3.3333333
-        //   dz = 0 - 0 = 0
-        //   distance = sqrt(dx^2 + dy^2 + dz^2) = sqrt(2 * (10/3)^2) = (10/3)*sqrt(2) ≈ 4.7140452
+        // Hand-computed expected values. p1/p2 above are VIEWER-frame model-space points (straight
+        // off raycastMesh, same space the GLB vertex data lives in) — p1 = hitA = (20/3, 10/3, 0),
+        // p2 = hitB = (10/3, 20/3, 0):
+        //   dxView = 10/3 - 20/3 = -10/3 ≈ -3.3333333
+        //   dyView = 20/3 - 10/3 =  10/3 ≈  3.3333333
+        //   dzView = 0 - 0 = 0
+        //   distance = sqrt(dxView^2 + dyView^2 + dzView^2) = sqrt(2 * (10/3)^2)
+        //            = (10/3)*sqrt(2) ≈ 4.7140452  (rotation-invariant, unaffected by the CAD-frame fix)
+        // measure() then un-rotates the deltas back into the CAD frame
+        // (dx_cad = dx_view, dy_cad = -dz_view, dz_cad = dy_view):
+        //   dx_cad = -10/3 ≈ -3.3333333
+        //   dy_cad = -dzView = -0 = 0
+        //   dz_cad = dyView = 10/3 ≈ 3.3333333
         assertEquals(-10f / 3f, result.dx, 1e-3f)
-        assertEquals(10f / 3f, result.dy, 1e-3f)
-        assertEquals(0f, result.dz, 1e-3f)
+        assertEquals(0f, result.dy, 1e-3f)
+        assertEquals(10f / 3f, result.dz, 1e-3f)
         assertEquals(4.7140452f, result.distanceMm, 1e-3f)
     }
 }

@@ -42,3 +42,44 @@ Delete this file when you're done (or keep the fun parts).
     visible traceback resets until the next save (known, minor).
 14. **Homelab mode (whenever):** `cad serve --pull` on mitra, phone on its
     preset — commits drive the loop.
+
+## Scene modes + measure (2026-08-15)
+
+1. **Plain regression:** orbit and live reload still work exactly as before
+   — scene modes must not have disturbed the original path.
+2. **Scene mode** on `mk3s_motor_plate`: "building scene…" then a grey part
+   with a translucent gold reference. Desktop cross-check:
+   `curl -s "http://<host>:8788/parts/mk3s_motor_plate/scene?mode=full" | python3 -m json.tool`.
+3. **Scene-frame coherence:** the ref/components sit on the part exactly the
+   way `cad polyview mk3s_motor_plate` shows them. Misalignment here also
+   corrupts scene-mode measure, so catch it now.
+4. **Tree sheet:** toggles are instant (no scenebuild lines appear in the
+   serve log), swatches match the polyview palette. Toggles reset on live
+   reload — known.
+5. **Overage 0.3:** opaque magenta visible under the gold, proud spots
+   obvious. Try t=0.05 hunting z-fighting. Flip the under-pair on for the
+   missing-material read. Eyeball the 0.35-alpha gold blend from several
+   angles.
+6. **Overage dialog** prefills the last t used.
+7. **Measure armed:** orbit/pinch still work; taps on the chip row, dock
+   toggle, or tree button don't place a measure point. Disarmed: taps are
+   inert.
+8. **Measure a known spacing** → reported mm matches the part source.
+   Markers land under the fingertip (vertically mirrored markers means the
+   screenToRay Y bug — report it, don't just note it). A corner tap snaps
+   to the vertex.
+9. **Measure a pure CAD-Z edge** → reads as ΔZ, not ΔY (this is the
+   CAD-frame conversion fix — confirms it landed correctly).
+10. **Scene-mode measure across part→ref vertices**; hidden (disabled)
+    elements are not hittable.
+11. **With toggles + readout showing, save** → scene refreshes and measure
+    clears. Then double-save within ~3s → the phone must show the LAST
+    save's geometry. Showing the save *before* that (one-behind) means the
+    stale-window fix failed.
+12. **`threshold_v2` → Overage:** a friendly "no STL reference for overage"
+    banner, never a raw traceback.
+13. **Bounce modes** (Plain/Scene/Overage) ~10× with markers placed each
+    time: no slowdown, no leak-y stutter. Tap latency stays reasonable on
+    the heaviest part.
+14. **Dock mode in Scene mode:** the chip row hides, but the measure
+    readout stays visible.

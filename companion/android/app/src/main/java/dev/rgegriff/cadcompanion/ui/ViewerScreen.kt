@@ -67,6 +67,7 @@ import io.github.sceneview.utils.screenToRay
 import io.github.sceneview.utils.worldToScreen
 import kotlinx.coroutines.CancellationException
 import java.nio.ByteBuffer
+import java.util.Locale
 
 private val GLB_MAGIC = byteArrayOf(0x67, 0x6C, 0x54, 0x46)  // "glTF"
 
@@ -213,7 +214,10 @@ fun ViewerScreen(part: String) {
             anchorNode = node
             plainMesh = mesh
         }.onSuccess { status = null }
-            .onFailure { status = "failed to load model: ${it.message}" }
+            .onFailure {
+                if (it is CancellationException) throw it  // let the coroutine actually cancel
+                status = "failed to load model: ${it.message}"
+            }
     }
 
     // Scene/Overage path — fetch manifest, then every element's GLB, one ModelNode each.
@@ -444,8 +448,11 @@ fun ViewerScreen(part: String) {
             if (currentTapState is Measure.TapState.TwoPoints) {
                 val result = Measure.measure(currentTapState.p1, currentTapState.p2)
                 Text(
+                    // Locale.US explicit: a device set to a comma-decimal locale (e.g. Locale
+                    // default on many EU regions) would otherwise render "12,34 mm" — still
+                    // parses as one grouped garbled number to a reader expecting a decimal point.
                     "%.2f mm   ΔX %.2f  ΔY %.2f  ΔZ %.2f".format(
-                        result.distanceMm, result.dx, result.dy, result.dz,
+                        Locale.US, result.distanceMm, result.dx, result.dy, result.dz,
                     ),
                     Modifier.fillMaxWidth()
                         .background(MaterialTheme.colorScheme.secondaryContainer)

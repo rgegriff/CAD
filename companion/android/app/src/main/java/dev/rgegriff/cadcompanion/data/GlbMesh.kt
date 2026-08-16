@@ -10,7 +10,7 @@ import java.nio.ByteOrder
  * is applied. [positions] is a flat x,y,z-per-vertex array (size == vertexCount * 3);
  * [indices] is a flat triangle-index array (size % 3 == 0, one triangle per 3 entries).
  */
-data class GlbMesh(val positions: FloatArray, val indices: IntArray) {
+class GlbMesh(val positions: FloatArray, val indices: IntArray) {
     val vertexCount: Int get() = positions.size / 3
     val triangleCount: Int get() = indices.size / 3
 }
