@@ -1,0 +1,258 @@
+"""The facts layer for the IKEA Lack IL2 enclosure — measured, not guessed.
+
+Nothing downstream hard-codes a fit. Every part module imports `SPEC` and
+asks it for a slot width or a pocket depth, so re-cutting the whole system
+for 4 mm acrylic is one number:
+
+    SPEC.mat.panel_t = 4.0
+
+Three groups live here, and the distinction matters:
+
+  Table / Hardware  — the world. Facts about IKEA's table and the screws
+                      and magnets in your parts bin. You don't get to
+                      choose these; you measure them.
+  Materials         — what you bought. Sheet stock and its nominal
+                      thickness. Changing these is the point of the fork.
+  Fits              — the clearances *we* choose, one per interface,
+                      settled on the coupon. This is where the donor's
+                      zero-clearance bugs get fixed.
+
+Donor values are recorded alongside as DONOR_* so any part can be diffed
+against the STL it replaces (`cad diff`), and so the fixes stay legible.
+
+See docs/superpowers/specs/2026-08-16-ikea-lack-il2-design.md
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+# ---------------------------------------------------------------------------
+# THE WORLD (measured facts — change only when reality does)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Table:
+    """IKEA Lack side table.
+
+    NOMINAL until you measure yours — IKEA's product page is a marketing
+    document, and particleboard legs vary. Set `measured=True` once you've
+    put calipers on the real thing; the coupon report will stop nagging.
+    """
+
+    leg: float = 50.0        # leg cross-section, square
+    top_w: float = 550.0     # tabletop, square
+    top_t: float = 50.0      # tabletop thickness (hollow honeycomb board)
+    height: float = 450.0    # floor to tabletop top
+    measured: bool = False
+
+
+@dataclass
+class Hardware:
+    """What goes through the holes. Straight off the donor's BOM."""
+
+    screw_d: float = 3.5     # 3.5 x 12 wood screw, ~200 of them
+    screw_len: float = 12.0
+    csink_d: float = 7.70    # measured countersink major dia on donor parts
+    csink_depth: float = 2.0
+
+    m4: float = 4.0          # M4x16 handle screws, M4x30 hinge screws
+    nut_af: float = 8.0      # M4 hexnut / head recess, measured Ø8.00 in grip
+
+    pin_d: float = 4.0       # hinge pin: an M4x30 with the head cut off,
+    pin_len: float = 24.0    # leaving 24 mm of threaded rod
+
+    magnet_d: float = 10.0   # 8x neodymium disc, 10 x 2
+    magnet_t: float = 2.0
+
+
+# ---------------------------------------------------------------------------
+# WHAT YOU BOUGHT (the reason this is parametric)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Materials:
+    """Sheet stock. `panel_t` is nominal — the *slot* is what gets clearance.
+
+    Acrylic sold as "3 mm" is not 3 mm. Extruded runs ±0.2; cast runs wider
+    and is commonly 3.2–3.4. Leave `panel_t` at the nominal you ordered and
+    let `Fits.panel_clr` absorb the real stock, so the sheet size and the
+    slot fit stay separate ideas.
+    """
+
+    panel_t: float = 3.0                      # acrylic / plexiglas nominal
+    wood_t: float = 18.0                      # 15–22 acceptable per donor
+    side_sheet: tuple[float, float] = (444.0, 442.0)   # x3
+    door_sheet: tuple[float, float] = (444.0, 220.0)   # x2
+    wood_strip: tuple[float, float, float] = (550.0, 55.0, 18.0)  # x4
+
+
+# ---------------------------------------------------------------------------
+# WHAT WE CHOOSE (the coupon settles every one of these)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Fits:
+    """One named clearance per interface. Bold entries in the spec = fixes.
+
+    Defaults are starting values. Print `parts/ikea_lack/coupon.py`, pick
+    the column that works, write it here, and the whole system inherits it.
+    """
+
+    # acrylic panel in its slot   (donor: 0.00 — a 3.00 slot for a 3 mm sheet)
+    panel_clr: float = 0.60
+    panel_flare: float = 0.60    # extra width at the mouth, as a lead-in
+    panel_slot_d: float = 5.0    # how deep the sheet sits in the slot
+
+    # magnet in its pocket        (donor: pocket depth 2.00–2.20 for a 2.0 magnet)
+    magnet_clr: float = 0.40     # diametral
+    magnet_sink: float = 0.15    # pocket deeper than the magnet — never proud
+
+    # fasteners                   (donor: Ø3.50 for a 3.5 screw, Ø4.00 for M4)
+    screw_clr: float = 0.50      # clearance hole: the screw must NOT bite here
+    m4_clr: float = 0.40
+    pin_clr: float = 0.20        # hinge pivot — donor's 0.20 was already right
+
+    # printing
+    leg_clr: float = 0.40        # bracket wrapping a 50 mm leg, per side
+    first_layer_squish: float = 0.0   # nudge if your first layer runs wide
+
+
+# ---------------------------------------------------------------------------
+# THE SPEC OBJECT — what parts actually import
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Spec:
+    table: Table = field(default_factory=Table)
+    hw: Hardware = field(default_factory=Hardware)
+    mat: Materials = field(default_factory=Materials)
+    fit: Fits = field(default_factory=Fits)
+
+    # -- acrylic ----------------------------------------------------------
+    @property
+    def panel_slot(self) -> float:
+        """Slot width at its base. Donor: 3.00."""
+        return self.mat.panel_t + self.fit.panel_clr
+
+    @property
+    def panel_mouth(self) -> float:
+        """Slot width at the opening — the lead-in. Donor: 3.60."""
+        return self.panel_slot + self.fit.panel_flare
+
+    # -- magnets ----------------------------------------------------------
+    @property
+    def magnet_pocket_d(self) -> float:
+        """Donor: 10.50."""
+        return self.hw.magnet_d + self.fit.magnet_clr
+
+    @property
+    def magnet_pocket_t(self) -> float:
+        """Donor: 2.20 (doorstop) / 2.00 (glass cornerpart) — inconsistent.
+
+        Same on both mates here, so a closed door leaves 2 * magnet_sink of
+        air between magnets and nothing stands proud.
+        """
+        return self.hw.magnet_t + self.fit.magnet_sink
+
+    # -- fasteners --------------------------------------------------------
+    @property
+    def screw_hole(self) -> float:
+        """Clearance hole for the wood screw. Donor: 3.50 (= nominal)."""
+        return self.hw.screw_d + self.fit.screw_clr
+
+    @property
+    def m4_hole(self) -> float:
+        """Donor: 4.00 (= nominal)."""
+        return self.hw.m4 + self.fit.m4_clr
+
+    @property
+    def pin_bore(self) -> float:
+        """Hinge pivot bore. Donor: 4.20."""
+        return self.hw.pin_d + self.fit.pin_clr
+
+    # -- structure --------------------------------------------------------
+    @property
+    def leg_socket(self) -> float:
+        """Inside dimension of a bracket wrapping a Lack leg."""
+        return self.table.leg + 2 * self.fit.leg_clr
+
+
+SPEC = Spec()
+
+
+# ---------------------------------------------------------------------------
+# THE DONOR (reference only — never a boolean input)
+# ---------------------------------------------------------------------------
+
+DONOR_DIR = os.path.expanduser(
+    "~/Documents/3D Printing/Ikea Lack Enclosure/IKEA_Lack_Enclosure_3Tables_light"
+)
+
+# The fits as the donor cut them. Kept so parts can be diffed against the
+# STL they replace, and so "what did we actually change" stays answerable.
+DONOR_FITS = {
+    "panel_slot": 3.00,      # for a 3 mm sheet — zero clearance
+    "panel_mouth": 3.60,
+    "panel_slot_d": 5.00,
+    "panel_back_wall": 3.00,
+    "magnet_pocket_d": 10.50,
+    "magnet_pocket_t_doorstop": 2.20,
+    "magnet_pocket_t_cornerpart": 2.00,   # zero clearance on a 2.0 magnet
+    "screw_hole": 3.50,      # for a 3.5 screw — zero clearance
+    "csink_d": 7.70,
+    "m4_hole": 4.00,         # zero clearance
+    "pin_bore": 4.20,
+    "hinge_knuckle_bore": 10.00,   # x 24.90 deep, in cornerpart_w_hinge
+    "nut_recess": 8.00,            # in grip
+}
+
+# name -> (x, y, z) bounding box of the donor STL, mm. Sanity gate for a
+# re-model: same envelope, or a deliberate reason why not.
+DONOR_BBOX = {
+    "acrylic_glass_cornerpart": (25.0, 25.0, 9.0),
+    "acrylic_glass_holder": (197.0, 8.0, 20.0),
+    "connector_base_tabletop": (53.0, 20.0, 53.0),
+    "cornerpart_rear": (78.0, 42.0, 78.0),
+    "cornerpart_w_hinge": (78.0, 42.0, 53.0),
+    "doorstop": (50.8, 15.0, 14.0),
+    "grip": (120.0, 23.0, 20.0),
+    "grip_cover": (20.0, 20.0, 4.0),
+    "hinge": (35.0, 25.0, 9.0),
+    "led_mount": (205.0, 19.25, 31.5),
+    "top_acrylic_panel_holder": (205.0, 8.0, 20.0),
+    "top_panel_cornerpart": (70.0, 70.0, 70.0),
+    "top_panel_holder": (55.0, 6.0, 55.0),
+}
+
+# family -> donor STL filename (mirrors omitted; we generate those)
+DONOR_STL = {
+    "acrylic_glass_cornerpart": "IL2_acrylic_glass_cornerpart_x2.stl",
+    "acrylic_glass_holder": "IL2_acrylic_glass_holder_x14.stl",
+    "connector_base_tabletop": "IL2_connector_base_tabletop_x4.stl",
+    "cornerpart_rear": "IL2_cornerpart_rear_x4.stl",
+    "cornerpart_w_hinge": "IL2_cornerpart_w_hinge_x2.stl",
+    "doorstop": "IL2_doorstop_x2.stl",
+    "grip": "IL2_grip_x2.stl",
+    "grip_cover": "IL2_grip_cover_x4.stl",
+    "hinge": "IL2_hinge_x2.stl",
+    "led_mount": "IL2_led_mount_x6.stl",
+    "top_acrylic_panel_holder": "IL2_top_acrylic_panel_holder_x2.stl",
+    "top_panel_cornerpart": "IL2_top_panel_corneerpart_rear_x2.stl",  # sic
+    "top_panel_holder": "IL2_top_panel_holder_x4.stl",
+}
+
+
+def donor(family: str) -> str:
+    """Absolute path to the donor STL a family replaces, for `cad diff`."""
+    try:
+        return os.path.join(DONOR_DIR, DONOR_STL[family])
+    except KeyError:
+        raise KeyError(
+            f"no donor STL for {family!r}; known: {sorted(DONOR_STL)}"
+        ) from None
