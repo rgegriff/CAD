@@ -21,9 +21,14 @@ from dataclasses import dataclass
 
 import cadquery as cq
 
-from .lack import SPEC
+from .lack import SPEC, donor_refs
 from .sections import csink_screws, evenly_spaced
 
+
+# Donor STL this family replaces. polyview and `cad views` draw it in
+# translucent gold over the model, so a clean-room part can be checked
+# against the original by eye.
+REFERENCES = donor_refs("led_mount")
 
 @dataclass
 class Params:
@@ -71,10 +76,13 @@ def build(p: Params | None = None) -> cq.Workplane:
     )
     body = body.cut(channel)
 
-    # screws through the mounting leg
+    # Screws down through the mounting leg — normal +Z at the leg's top face
+    # so the countersink opens inward and the bore exits against the frame.
+    # (A +Y-normal plane at y=0 cuts sideways through the edge and silently
+    # removes nothing: the solid stays valid, just undrilled.)
     return csink_screws(
-        body.copyWorkplane(cq.Workplane("ZX", origin=(0, 0, p.wall))),
-        [(0, x) for x in evenly_spaced(p.length, p.n_screws, p.inset)],
+        body.copyWorkplane(cq.Workplane("XY", origin=(0, 0, p.wall))),
+        [(x, p.leg / 3) for x in evenly_spaced(p.length, p.n_screws, p.inset)],
         s,
     )
 

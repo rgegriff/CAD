@@ -107,6 +107,21 @@ def families() -> list[tuple[str, "object"]]:
     return out
 
 
+def _laid_out() -> list[tuple[str, "object"]]:
+    """Every built family, placed in a row along +X, each dropped onto Z=0.
+
+    Shared by build() and components() so the toggleable per-family overlays
+    land exactly on top of the fused body rather than beside it.
+    """
+    out = []
+    x = 0.0
+    for name, obj in families():
+        bb = _bbox(obj)
+        out.append((name, obj.translate((x - bb.xmin, -bb.ymin, -bb.zmin))))
+        x += bb.xlen + LAYOUT_GAP
+    return out
+
+
 def build():
     """Every modelled family, laid out in a row — the system as it stands.
 
@@ -118,19 +133,34 @@ def build():
     """
     import cadquery as cq
 
-    built = families()
-    if not built:
+    placed = _laid_out()
+    if not placed:
         raise NotImplementedError(
             "no ikea_lack family builds yet — start with ikea_lack.coupon"
         )
 
-    out = cq.Workplane("XY")
-    x = 0.0
-    for _name, obj in built:
-        bb = _bbox(obj)
-        out = out.add(obj.translate((x - bb.xmin, -bb.ymin, -bb.zmin)))
-        x += bb.xlen + LAYOUT_GAP
-    return out
+    # ONE compound, not a stack of loose solids. Consumers reach for
+    # .val() — tessellation and STEP export both do — and .val() returns
+    # only the first solid on the stack, so a multi-solid Workplane renders
+    # and exports as a single family while looking fine everywhere else.
+    solids = []
+    for _name, obj in placed:
+        solids.extend(obj.vals())
+    return cq.Workplane("XY").newObject([cq.Compound.makeCompound(solids)])
+
+
+def components() -> dict:
+    """One entry per family, for `cad polyview ikea_lack --components`.
+
+    Without this the whole system tessellates into a single structure named
+    "part" — one grey blob of fourteen fused families that you can't toggle,
+    isolate or pick apart. polyview reads components() and gives each entry
+    its own palette colour and its own checkbox in the tree.
+
+    Positions match build() exactly, so toggling a family lights it up in
+    place on the contact sheet instead of appearing somewhere else.
+    """
+    return dict(_laid_out())
 
 
 def status() -> str:

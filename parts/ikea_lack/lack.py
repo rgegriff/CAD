@@ -332,3 +332,19 @@ def donor(family: str) -> str:
         raise KeyError(
             f"no donor STL for {family!r}; known: {sorted(DONOR_STL)}"
         ) from None
+
+
+def donor_refs(family: str) -> list[str]:
+    """REFERENCES entry for a family — the donor STL, if it's on this machine.
+
+    Returns empty rather than a dead path when the donor folder isn't there,
+    so a preview still opens on a machine that never downloaded it. polyview
+    and `cad views` read REFERENCES and draw the STL in translucent gold over
+    the model, which is how you eyeball a clean-room part against the
+    original it replaces.
+    """
+    try:
+        path = donor(family)
+    except KeyError:
+        return []
+    return [path] if os.path.isfile(path) else []

@@ -25,8 +25,13 @@ import cadquery as cq
 
 from .cornerpart_rear import Params as PostParams
 from .cornerpart_rear import build as build_post
-from .lack import SPEC
+from .lack import SPEC, donor_refs
 
+
+# Donor STL this family replaces. polyview and `cad views` draw it in
+# translucent gold over the model, so a clean-room part can be checked
+# against the original by eye.
+REFERENCES = donor_refs("cornerpart_w_hinge")
 
 @dataclass
 class Params:

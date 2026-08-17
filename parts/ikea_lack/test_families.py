@@ -114,6 +114,39 @@ def test_every_donor_family_is_modelled():
     assert not missing, f"donor families still unmodelled: {sorted(missing)}"
 
 
+# family -> how many drilled/bored features it must actually have.
+# This is the regression guard for the failure that bit twice: a hole cut
+# on a workplane that misses the solid removes nothing, silently, and
+# leaves a perfectly valid part. Envelope and validity both still pass, so
+# only counting the round faces catches it.
+DRILLED = {
+    "acrylic_glass_holder": 4,
+    "top_acrylic_panel_holder": 4,
+    "doorstop": 4,          # 2 screws + 2 magnet pockets
+    "grip_cover": 2,
+    "hinge": 1,
+    "grip": 4,
+    "led_mount": 3,
+    "top_panel_holder": 3,
+    "acrylic_glass_cornerpart": 1,
+    "connector_base_tabletop": 7,
+    "cornerpart_rear": 4,
+    "cornerpart_w_hinge": 5,
+    "top_panel_cornerpart": 2,
+}
+
+
+@pytest.mark.parametrize("name", sorted(DRILLED))
+def test_family_holes_actually_cut(name):
+    mod = importlib.import_module(f"parts.ikea_lack.{name}")
+    shape = mod.build().val()
+    round_faces = [f for f in shape.Faces() if f.geomType() in ("CYLINDER", "CONE")]
+    assert len(round_faces) >= DRILLED[name], (
+        f"{name}: {len(round_faces)} round faces, expected at least "
+        f"{DRILLED[name]} — holes placed off the solid cut nothing silently"
+    )
+
+
 def test_no_family_leaves_a_magnet_proud():
     """Both magnet mates share one pocket depth, deeper than the magnet."""
     assert SPEC.magnet_pocket_t > SPEC.hw.magnet_t

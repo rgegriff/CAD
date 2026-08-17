@@ -26,9 +26,14 @@ from dataclasses import dataclass
 
 import cadquery as cq
 
-from .lack import SPEC
+from .lack import SPEC, donor_refs
 from .sections import csink_screws, magnet_pockets
 
+
+# Donor STL this family replaces. polyview and `cad views` draw it in
+# translucent gold over the model, so a clean-room part can be checked
+# against the original by eye.
+REFERENCES = donor_refs("doorstop")
 
 @dataclass
 class Params:

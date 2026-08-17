@@ -22,9 +22,14 @@ from dataclasses import dataclass
 
 import cadquery as cq
 
-from .lack import SPEC
+from .lack import SPEC, donor_refs
 from .sections import csink_screws
 
+
+# Donor STL this family replaces. polyview and `cad views` draw it in
+# translucent gold over the model, so a clean-room part can be checked
+# against the original by eye.
+REFERENCES = donor_refs("connector_base_tabletop")
 
 @dataclass
 class Params:
@@ -63,19 +68,19 @@ def build(p: Params | None = None) -> cq.Workplane:
     body = csink_screws(
         body.copyWorkplane(cq.Workplane("XY", origin=(0, 0, p.wall))), [(0, 0)], s
     )
-    # outer-wall screw, into the leg
+    # Outer-wall and side-wall screws, into the leg.
+    #
+    # These planes must sit on the face you DRIVE FROM, with the normal
+    # pointing out of the material: cskHole cuts along -normal. Put the
+    # plane on the inner face instead and it drills away from the wall into
+    # open air, removing nothing and leaving a valid, undrilled part.
     body = csink_screws(
-        body.copyWorkplane(
-            cq.Workplane("YZ", origin=((arm - 2 * p.wall) / 2, 0, 0))
-        ),
+        body.copyWorkplane(cq.Workplane("YZ", origin=(arm / 2, 0, 0))),
         [(0, arm / 2)],
         s,
     )
-    # side-wall screws, into the leg's other face
     body = csink_screws(
-        body.copyWorkplane(
-            cq.Workplane("XZ", origin=(0, -(p.depth - 2 * p.wall) / 2, 0))
-        ),
+        body.copyWorkplane(cq.Workplane("XZ", origin=(0, -p.depth / 2, 0))),
         [(x, z) for x, z in p.side_screws],
         s,
     )
