@@ -21,6 +21,11 @@ Spec: docs/superpowers/specs/2026-08-16-ikea-lack-il2-design.md
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # cadquery is imported lazily so `cad list` stays fast
+    import cadquery as cq
+
 from .lack import (
     DONOR_BBOX,
     DONOR_FITS,
@@ -81,7 +86,7 @@ def _bbox(obj):
     return shape.BoundingBox()
 
 
-def families() -> list[tuple[str, "object"]]:
+def families() -> list[tuple[str, cq.Workplane]]:
     """Every family that currently builds, in phase order.
 
     Skips families with no module yet and stubs that raise
@@ -107,7 +112,7 @@ def families() -> list[tuple[str, "object"]]:
     return out
 
 
-def _laid_out() -> list[tuple[str, "object"]]:
+def _laid_out() -> list[tuple[str, cq.Workplane]]:
     """Every built family, placed in a row along +X, each dropped onto Z=0.
 
     Shared by build() and components() so the toggleable per-family overlays
