@@ -25,7 +25,9 @@ def _resolve_selection(mod, tol=0.1):
     sel = state.get("selection")
     if not sel:
         raise ValueError("no selection in polyview — click a face first")
-    from .polyview import _to_arrays
+    # _to_arrays moved to cadlib.scene when the scene composer was extracted
+    # out of polyview; whatis kept importing it from the old home.
+    from .scene import _to_arrays
 
     V, F = _to_arrays(mod.build(), tol)
     idx = sel["index"]

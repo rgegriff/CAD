@@ -21,13 +21,17 @@ Donor cut that slot 3.00 for a 3 mm sheet like every other one; here it is
 `SPEC.panel_slot`, so the inner fin moves outboard with the stock instead of
 the sheet not fitting.
 
-Measured against the donor: +3.9% volume, 3.6 cm3 added and 1.1 cm3 missing
-on 65 cm3. Every remaining site is accounted for — the inner fin sits 1.57
-outboard because the slot is wider (intended), and the top of the outer wall
-is square where the donor tapers.
+The donor breaks every exposed 90 deg corner, and they are load-bearing
+detail rather than cosmetics: the base plate's 45 deg cut carries up through
+the slab (without it the slab's outboard front corner overhangs nothing),
+the back wall and tower flange are broken 4 x 4 at their free ends, and the
+outer wall's front edge is a stepped ramp, not square. All of that is
+modelled, taken off vertical sections.
 
-Omitted deliberately: the donor's taper in the top 20 mm, where the outer
-wall's y-extent shrinks from 11 to 0. Ours holds y=11 to the top.
+Measured against the donor: +2.4% volume, 2.6 cm3 added and 1.1 cm3 missing
+on 65 cm3. What remains is almost entirely the one intended change — the
+inner fin sits 1.57 outboard because the slot is wider — plus countersink
+profile and small breaks around the bore mouths.
 
 Preview:  cad show ikea_lack.cornerpart_rear
 Verify:   cad diff ikea_lack.cornerpart_rear
@@ -59,7 +63,22 @@ class Params:
     step_x: float = 14.0       # donor
     # The back flange keeps running to full width above that step — the slab
     # narrows at z=9 but the 3 mm wall behind it carries on to x=39 until 17.
-    back_wall_z: float = 19.0  # donor
+    back_wall_z: float = 20.0  # donor
+    # 45 deg breaks on the outboard top corners, read off a vertical section:
+    # (35,20)->(39,16) on the back wall, (-23,78)->(-19,74) on the tower.
+    edge_ch: float = 4.0
+    step_fillet: float = 1.0   # donor r=1.00 where the slab steps in at x=14
+
+    # The outer wall's front edge, read off a section at x=-37.5 as (y, z).
+    # It is not square: y=21 to z=43, a 45 deg ramp to y=11 by z=53, vertical
+    # to 65.5, then a second ramp out to y=-1.5 at the top.
+    wall_profile: tuple[tuple[float, float], ...] = (
+        (21.0, 43.0), (11.0, 53.0), (11.0, 65.5), (-1.5, 78.0),
+    )
+
+    # Only the centre bore goes right through the back flange; the other four
+    # stop at it. One r=7.50 hole shows in a section at y=-19.5, not five.
+    through_bore: tuple[float, float] = (-11.0, 28.0)
     slab_top: float = 52.95    # donor deck — the panel sits on this
     slab_y1: float = 4.0       # donor: slab is 25 deep, y -21..4
     wall: float = 3.0          # donor
@@ -87,19 +106,97 @@ class Params:
     corner_r: float = 1.0
 
 
-def _slab(p: Params, x1: float, z0: float, z1: float) -> cq.Workplane:
-    """One band of the pedestal: full-depth slab plus the tall outer wall."""
-    body = (
-        cq.Workplane("XY")
-        .box(x1 - p.x0, p.slab_y1 - p.y0, z1 - z0, centered=False)
-        .translate((p.x0, p.y0, z0))
+def _chamfer_line(p: Params) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The base plate's 45 deg cut across the +X+Y corner, as two points."""
+    return p.chamfer_pts[-2], p.chamfer_pts[-1]      # (26.5, 11) -> (39, -1.5)
+
+
+def _flange(p: Params, x0: float, x1: float, z0: float, z1: float,
+            outboard: int) -> cq.Workplane:
+    """The 3 mm back flange between z0 and z1, with its top outboard corner
+    broken 45 deg the way the donor breaks every exposed one.
+
+    `outboard` is +1 when the free end is at x1, -1 when it's at x0. Built as
+    a profile rather than a box-then-chamfer: selecting the edge afterwards
+    is what produced an invalid solid on top_panel_cornerpart, because the
+    selector also caught the groove edges.
+    """
+    c = p.edge_ch
+    if outboard > 0:
+        pts = [(x0, z0), (x1, z0), (x1, z1 - c), (x1 - c, z1), (x0, z1)]
+    else:
+        pts = [(x1, z0), (x0, z0), (x0, z1 - c), (x0 + c, z1), (x1, z1)]
+    return (
+        cq.Workplane("XZ", origin=(0, p.back_wall_y1, 0))
+        .polyline(pts)
+        .close()
+        .extrude(p.back_wall_y1 - p.y0)
     )
-    wall = (
-        cq.Workplane("XY")
-        .box(p.wall, p.y1 - p.y0, z1 - z0, centered=False)
-        .translate((p.x0, p.y0, z0))
+
+
+def _slab(p: Params, x1: float, z0: float, z1: float,
+          chamfer: bool = False) -> cq.Workplane:
+    """One band of the pedestal: full-depth slab plus the tall outer wall.
+
+    `chamfer` carries the base plate's 45 deg corner cut up through the band.
+    The donor does this and it matters structurally: without it the slab's
+    outboard front corner overhangs the chamfered plate below with nothing
+    under it. Derived from `chamfer_pts` rather than restated, so the plate
+    and the slab above it can't drift apart.
+    """
+    if chamfer:
+        (cx, cy), (ex, ey) = _chamfer_line(p)
+        # where that 45 deg line crosses the slab's front face
+        x_at_front = cx + (cy - p.slab_y1)
+        body = (
+            cq.Workplane("XY")
+            .polyline([
+                (p.x0, p.y0), (x1, p.y0), (x1, ey),
+                (x_at_front, p.slab_y1), (p.x0, p.slab_y1),
+            ])
+            .close()
+            .extrude(z1 - z0)
+            .translate((0, 0, z0))
+        )
+    else:
+        body = (
+            cq.Workplane("XY")
+            .box(x1 - p.x0, p.slab_y1 - p.y0, z1 - z0, centered=False)
+            .translate((p.x0, p.y0, z0))
+        )
+    return body
+
+
+def _outer_wall(p: Params) -> cq.Workplane:
+    """The tall outer wall, full height, with the donor's stepped front edge.
+
+    Built once over the whole height rather than per band, because its front
+    edge ramps across band boundaries — squaring it off is what left the two
+    largest ADDED sites on the part.
+    """
+    # Clipped to this part's height: cornerpart_w_hinge is the same wall
+    # stopped at 53, and an unclipped profile would carry it to 78 and blow
+    # the envelope.
+    pts = [(p.y0, 0.0), (p.y1, 0.0)]
+    prev = (p.y1, 0.0)
+    for y, z in p.wall_profile:
+        if z < p.height:
+            pts.append((y, z))
+            prev = (y, z)
+            continue
+        t = (p.height - prev[1]) / (z - prev[1])
+        pts.append((prev[0] + t * (y - prev[0]), p.height))
+        break
+    else:
+        pts.append((prev[0], p.height))
+    pts.append((p.y0, p.height))
+
+    return (
+        cq.Workplane("YZ", origin=(p.x0, 0, 0))
+        .polyline(pts)
+        .close()
+        .extrude(p.wall)
     )
-    return body.union(wall)
 
 
 def post(p: Params | None = None) -> cq.Workplane:
@@ -118,14 +215,10 @@ def post(p: Params | None = None) -> cq.Workplane:
 
     # -- slab, in two steps ----------------------------------------------
     body = base
-    body = body.union(_slab(p, p.x1, p.base_h, p.step_z))
+    body = body.union(_slab(p, p.x1, p.base_h, p.step_z, chamfer=True))
     body = body.union(_slab(p, p.step_x, p.step_z, p.slab_top))
-    body = body.union(
-        cq.Workplane("XY")
-        .box(p.x1 - p.x0, p.back_wall_y1 - p.y0, p.back_wall_z - p.step_z,
-             centered=False)
-        .translate((p.x0, p.y0, p.step_z))
-    )
+    body = body.union(_flange(p, p.x0, p.x1, p.step_z, p.back_wall_z, +1))
+    body = body.union(_outer_wall(p))
 
     # -- tower: outer wall, slot, inner fin, on a back flange ------------
     # Only when there is height left for one. `cornerpart_w_hinge` is the
@@ -135,22 +228,14 @@ def post(p: Params | None = None) -> cq.Workplane:
     if tz <= 0:
         return _drill(p, body, s)
 
-    flange = (
-        cq.Workplane("XY")
-        .box(p.tower_x1 - p.x0, p.back_wall_y1 - p.y0, tz, centered=False)
-        .translate((p.x0, p.y0, p.slab_top))
-    )
-    outer = (
-        cq.Workplane("XY")
-        .box(p.wall, p.tower_y1 - p.y0, tz, centered=False)
-        .translate((p.x0, p.y0, p.slab_top))
-    )
+    # tower flange, broken at its own free end (x=-19, z=78)
+    flange = _flange(p, p.x0, p.tower_x1, p.slab_top, p.height, +1)
     fin = (
         cq.Workplane("XY")
         .box(p.wall, p.slab_y1 - p.y0, tz, centered=False)
         .translate((p.x0 + p.wall + slot, p.y0, p.slab_top))
     )
-    body = body.union(flange).union(outer).union(fin)
+    body = body.union(flange).union(fin)
 
     # -- lightening bores through Y --------------------------------------
     # Start the cutter ON the slab's front face and extrude INTO the part.
@@ -158,11 +243,14 @@ def post(p: Params | None = None) -> cq.Workplane:
     # y=slab_y1 down to y=back_wall_y1, leaving the flange. Built at the
     # origin instead it lands at y -40..-18 — outside the slab entirely,
     # removing the flange and leaving five O15 discs of slab uncut.
+    # The centre one carries on through the flange; the rest stop at it.
     cutters = [
         cq.Workplane("XZ", origin=(0, p.slab_y1, 0))
         .center(x, z)
         .circle(p.bore_d / 2)
-        .extrude(p.slab_y1 - p.back_wall_y1)
+        .extrude(
+            p.slab_y1 - (p.y0 if (x, z) == p.through_bore else p.back_wall_y1)
+        )
         .val()
         for x, z in p.bores
     ]
