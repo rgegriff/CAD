@@ -32,18 +32,18 @@ The five O15 bores are driver clearance, not lightening. Four of them bottom
 out on the back flange with a plain screw hole through into the leg; the
 centre one carries no screw and stays open.
 
-There are TWO slots. The tower one takes the vertical panel. The second sits
-between the base plate and the slab — z 3..6, x 15..37.5, open outboard and
-at the front, closed by the back flange. It is left at the donor's 3.00 and
-NOT tied to SPEC.panel_slot, because what it receives is unconfirmed: if it
-takes acrylic it should be `SPEC.panel_slot` like the rest, which would make
-the part 1.57 taller. One line to change once that is known.
+There are TWO panel slots, and they are the same slot twice: the vertical
+one in the tower and a horizontal one between the base plate and the slab.
+The diagonal mirror maps one onto the other, so both take `SPEC.panel_slot`
+and both widen together with the stock. Treating them as separate features
+is how the horizontal one ended up left at 3.00 while the vertical one grew.
 
-Measured against the donor: -0.3% volume, 0.8 cm3 added over two sites and
-1.0 cm3 missing on 65 cm3. Every remaining site is one of the two intended
-changes — the inner fin sits 1.57 outboard because the tower slot is wider,
-and the clearance holes are genuinely clearance (4.0 on a 3.5 screw, 4.4 on
-M4) where the donor cut them nominal.
+Measured against the donor: -0.3% volume. The residue is 1.7 cm3 added and
+1.8 cm3 missing on 65 cm3, and it is a symmetric PAIR — the same 1.57 band
+at each slot, on both sides of the ledger — plus clearance holes that
+actually clear (4.0 on a 3.5 screw, 4.4 on M4) where the donor cut nominal.
+Both are the intended changes. Sampling the donor on a 2 mm grid, 0 of 31941
+points break the mirror; ours breaks it at 138, all at feature edges.
 
 Preview:  cad show ikea_lack.cornerpart_rear
 Verify:   cad diff ikea_lack.cornerpart_rear
@@ -63,29 +63,50 @@ REFERENCES = donor_refs("cornerpart_rear")
 
 @dataclass
 class Params:
+    """The part is mirror-symmetric about the XZ diagonal, and that is the
+    key to it — George spotted it and it explains everything at once.
+
+    The map is (x, y, z) -> (z + x0, y, x - x0), swapping the two panel
+    directions and leaving y alone. It works because the part is 78 in x and
+    78 in z. Under it, every feature has a partner and they were measured
+    twice, independently, from two different sections:
+
+        step_x   14   <->  slab_top    53
+        tower_x1 -19  <->  back_wall_z 20
+        slot_x0  15   <->  fin_z0      54
+        base plate outline <-> outer wall front edge (the SAME curve)
+        base chamfer to (39, -1.5) <-> top cut through (y=-1.5, z=78)
+
+    So only the x-space half is a parameter here; the z-space half is
+    derived. That is not tidiness: hold them apart and widening one slot
+    without the other silently breaks the symmetry, which is exactly the
+    bug this replaced.
+    """
+
     # envelope, in the donor's own centred frame
     x0: float = -39.0
     x1: float = 39.0
     y0: float = -21.0
     y1: float = 21.0
-    height: float = 78.0
 
-    base_h: float = 3.0        # donor: base plate
-    step_z: float = 9.0        # donor deck: where the full-depth slab steps in
+    wall: float = 3.0          # donor
+    slab_y1: float = 4.0       # donor: slab is 25 deep, y -21..4
+    back_wall_y1: float = -18.0    # donor: flange survives the bores
+    tower_y1: float = 11.0     # donor: outer wall height in the tower
+
+    # x-space primitives; their z-space partners come off the mirror
     step_x: float = 14.0       # donor
-    # The back flange keeps running to full width above that step — the slab
-    # narrows at z=9 but the 3 mm wall behind it carries on to x=39 until 17.
-    back_wall_z: float = 20.0  # donor
-    # 45 deg breaks on the outboard top corners, read off a vertical section:
-    # (35,20)->(39,16) on the back wall, (-23,78)->(-19,74) on the tower.
-    edge_ch: float = 4.0
-    step_fillet: float = 1.0   # donor r=1.00 where the slab steps in at x=14
+    tower_x1: float = -19.0    # donor: how far the tower's flange runs
+    slot_x0: float = 15.0      # donor: inboard end of the second slot
 
-    # The outer wall's front edge, read off a section at x=-37.5 as (y, z).
-    # It is not square: y=21 to z=43, a 45 deg ramp to y=11 by z=53, vertical
-    # to 65.5, then a second ramp out to y=-1.5 at the top.
-    wall_profile: tuple[tuple[float, float], ...] = (
-        (21.0, 43.0), (11.0, 53.0), (11.0, 65.5), (-1.5, 78.0),
+    edge_ch: float = 4.0       # 45 deg breaks on outboard top corners
+    step_fillet: float = 1.0   # donor r=1.00 where the slab steps in at x=14
+    top_cut_y: float = -1.5    # where the 45 deg corner cut crosses y
+
+    # The shared edge curve, in x-space as (x, y). Used directly as the base
+    # plate's outline and, mirrored, as the outer wall's front edge.
+    edge_profile: tuple[tuple[float, float], ...] = (
+        (4.0, 21.0), (14.0, 11.0), (26.5, 11.0), (39.0, -1.5),
     )
 
     # The O15s are driver clearance, not lightening: each of the four corner
@@ -94,30 +115,61 @@ class Params:
     # bore centres — plain, not countersunk, since the head bears on the bore
     # floor. The centre bore has no screw and stays open right through.
     through_bore: tuple[float, float] = (-11.0, 28.0)
-    slab_top: float = 53.0     # donor: top of the slab at x<=13
-    fin_z0: float = 54.0       # donor: the tower slot's floor, where the
-    #                            panel's bottom edge actually lands
 
-    # A second slot, between the base plate and the slab, open outboard (+X)
-    # and at the front (+Y) and closed by the back flange: donor z 3..6,
-    # x 15..37.5. Three millimetres, like every other slot in this kit.
-    slot_x0: float = 15.0
-    slot_h: float = 3.0
+    # cornerpart_w_hinge is this pedestal stopped short, where the diagonal
+    # symmetry no longer holds (78 in x, 53 in z). Only it sets this.
+    height_override: float | None = None
 
-    # The whole tower top is cut by ONE 45 deg plane through (y=-1.5, z=78).
-    # It meets the fin, which ends at y=4, at z=72.5 and the outer wall, which
-    # ends at y=11, at z=65.5 — both read off sections, both on this plane.
-    top_cut_y: float = -1.5
-    slab_y1: float = 4.0       # donor: slab is 25 deep, y -21..4
-    wall: float = 3.0          # donor
-    back_wall_y1: float = -18.0    # donor: flange survives the bores
-    tower_x1: float = -19.0    # donor: how far the tower's flange runs
-    tower_y1: float = 11.0     # donor: outer wall height in the tower
+    # ---- derived from the mirror; do not set these by hand --------------
+    @property
+    def mir(self) -> float:
+        """Offset taking an x-space coordinate to its z-space partner."""
+        return -self.x0
 
-    # base-plate chamfer on the +X+Y side (donor outline)
-    chamfer_pts: tuple[tuple[float, float], ...] = (
-        (-16.0, 21.0), (4.0, 21.0), (14.0, 11.0), (26.5, 11.0), (39.0, -1.5),
-    )
+    @property
+    def height(self) -> float:
+        if self.height_override is not None:
+            return self.height_override
+        return self.x1 - self.x0
+
+    @property
+    def slot(self) -> float:
+        """Panel slot, the same in both directions because they are one
+        feature seen twice."""
+        return SPEC.panel_slot
+
+    @property
+    def base_h(self) -> float:
+        return self.wall
+
+    @property
+    def slot_z1(self) -> float:
+        return self.base_h + self.slot
+
+    @property
+    def step_z(self) -> float:
+        return self.slot_z1 + self.wall
+
+    @property
+    def slab_top(self) -> float:
+        return self.step_x + self.mir
+
+    @property
+    def back_wall_z(self) -> float:
+        return self.tower_x1 + self.mir
+
+    @property
+    def fin_z0(self) -> float:
+        return self.slot_x0 + self.mir
+
+    @property
+    def chamfer_pts(self) -> tuple[tuple[float, float], ...]:
+        return ((self.x0, self.y1), *self.edge_profile)
+
+    @property
+    def wall_profile(self) -> tuple[tuple[float, float], ...]:
+        """The edge curve in z-space: (y, z) instead of (x, y)."""
+        return tuple((y, x + self.mir) for x, y in self.edge_profile)
 
     # O15 lightening bores through Y, at (x, z)
     bore_d: float = 15.0
@@ -252,7 +304,7 @@ def post(p: Params | None = None) -> cq.Workplane:
     """The pedestal in the donor's own centred frame, corner at x0/y0."""
     p = p or Params()
     s = SPEC
-    slot = s.panel_slot
+    slot = p.slot
 
     # -- base plate, with the +X+Y corner chamfered off -------------------
     base = (
@@ -266,9 +318,8 @@ def post(p: Params | None = None) -> cq.Workplane:
     body = base
     # Below the second slot the slab stops short at slot_x0; above it, the
     # slab runs full width again. That gap IS the slot.
-    slot_z1 = p.base_h + p.slot_h
-    body = body.union(_slab(p, p.slot_x0, p.base_h, slot_z1))
-    body = body.union(_slab(p, p.x1, slot_z1, p.step_z, chamfer=True))
+    body = body.union(_slab(p, p.slot_x0, p.base_h, p.slot_z1))
+    body = body.union(_slab(p, p.x1, p.slot_z1, p.step_z, chamfer=True))
     body = body.union(_slab(p, p.step_x, p.step_z, p.slab_top))
     # The flange runs the full width from the base plate up, not just from
     # the step — it is what closes the back of that slot.

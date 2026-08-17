@@ -50,7 +50,9 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     # Same pedestal, stopped at 53 with no tower: slab_top == height takes
     # the tower branch out of post().
-    post = replace(PostParams(), height=p.height, slab_top=p.height)
+    # Stopped at 53, which puts slab_top at the top and takes the tower
+    # branch out of post().
+    post = replace(PostParams(), height_override=p.height)
     body = build_post(post)
 
     # socket for the hinge knuckle, opening on the front face
