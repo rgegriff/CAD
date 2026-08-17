@@ -39,12 +39,36 @@ def test_acrylic_slot_clears_the_sheet():
     assert s.fit.panel_clr > 0
 
 
+def test_donor_magnet_pocket_was_cut_to_its_own_magnet():
+    """The bug: the donor's pocket equals the magnet it was drawn around.
+
+    Compared against the donor's OWN 2.0 disc, not whatever stock is loaded
+    now. Those are different facts, and conflating them breaks this test
+    every time the parts bin changes — which is exactly what happened when
+    the magnets turned out to be 6 x 3 rather than the BOM's 10 x 2.
+    """
+    assert DONOR_FITS["magnet_pocket_t_cornerpart"] == pytest.approx(
+        DONOR_FITS["magnet_t_design"]
+    )
+
+
 def test_magnet_pocket_is_deeper_than_the_magnet():
-    """Donor's cornerpart pocket was 2.00 for a 2.0 magnet — flush at best."""
+    """Whatever magnets are loaded, the pocket has to swallow them."""
     s = Spec()
-    assert DONOR_FITS["magnet_pocket_t_cornerpart"] == pytest.approx(s.hw.magnet_t)
     assert s.magnet_pocket_t > s.hw.magnet_t, "magnet must never stand proud"
     assert s.magnet_pocket_d > s.hw.magnet_d
+
+
+def test_clip_jaw_keeps_a_roof_over_the_magnet():
+    """A pocket deeper than the jaw vents straight through the door face."""
+    from parts.ikea_lack.acrylic_glass_cornerpart import Params as ClipParams
+
+    SPEC = Spec()
+    p = ClipParams()
+    assert p.plate > SPEC.magnet_pocket_t, (
+        "jaw must be thicker than the pocket it carries"
+    )
+    assert p.plate - SPEC.magnet_pocket_t == pytest.approx(p.magnet_roof)
 
 
 def test_magnet_pocket_depth_is_the_same_on_both_mates():

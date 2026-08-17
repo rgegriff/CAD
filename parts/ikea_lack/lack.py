@@ -64,8 +64,13 @@ class Hardware:
     pin_d: float = 4.0       # hinge pin: an M4x30 with the head cut off,
     pin_len: float = 24.0    # leaving 24 mm of threaded rod
 
-    magnet_d: float = 10.0   # 8x neodymium disc, 10 x 2
-    magnet_t: float = 2.0
+    # Measured stock, NOT the donor's BOM. Rettex31 specifies 8x 10 x 2 discs
+    # and cuts pockets to suit; George's are 6 x 3. Bigger in the axis that
+    # matters least and smaller in the one that does, so the pockets get
+    # shallower in plan and DEEPER than the donor's jaw is thick — see
+    # acrylic_glass_cornerpart, whose jaw now derives from this.
+    magnet_d: float = 6.0    # donor BOM: 10.0
+    magnet_t: float = 3.0    # donor BOM: 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -272,9 +277,12 @@ DONOR_FITS = {
     "panel_mouth": 3.60,
     "panel_slot_d": 5.00,
     "panel_back_wall": 3.00,
+    "magnet_d_design": 10.00,   # the magnet the donor was drawn around
+    "magnet_t_design": 2.00,
     "magnet_pocket_d": 10.50,
     "magnet_pocket_t_doorstop": 2.20,
     "magnet_pocket_t_cornerpart": 2.00,   # zero clearance on a 2.0 magnet
+    "clip_jaw": 3.00,           # donor jaw: fits a 2.25 pocket with 0.75 roof
     "screw_hole": 3.50,      # for a 3.5 screw — zero clearance
     "csink_d": 7.70,
     "m4_hole": 4.00,         # zero clearance

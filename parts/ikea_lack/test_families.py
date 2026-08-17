@@ -16,6 +16,12 @@ import pytest
 
 from parts.ikea_lack import DONOR_BBOX, SPEC, families
 
+
+def _clip_jaw() -> float:
+    from parts.ikea_lack.acrylic_glass_cornerpart import Params as ClipParams
+
+    return ClipParams().plate
+
 # family -> expected (x, y, z), or None to use DONOR_BBOX sorted
 EXPECTED = {
     # slot-carriers grow by holder_h - donor 20.0
@@ -31,9 +37,11 @@ EXPECTED = {
     "grip": (120.0, 23.0, 20.0),
     "led_mount": (205.0, 19.25, 31.5),
     "top_panel_holder": (55.0, 55.0, 6.0),
-    # a clip: two 3 mm jaws either side of the panel slot, so it grows in Z
-    # with the stock exactly as the holder section does
-    "acrylic_glass_cornerpart": (25.0, 25.0, 6.0 + SPEC.panel_slot),
+    # a clip: two jaws either side of the panel slot, so it grows in Z with
+    # BOTH stocks — the sheet sets the gap, the magnet sets the jaw
+    "acrylic_glass_cornerpart": (
+        25.0, 25.0, 2 * _clip_jaw() + SPEC.panel_slot,
+    ),
     "cornerpart_rear": (78.0, 42.0, 78.0),
     "cornerpart_w_hinge": (78.0, 42.0, 53.0),
     "top_panel_cornerpart": (70.0, 70.0, 70.0),
@@ -172,6 +180,46 @@ DRILLED = {
     "cornerpart_w_hinge": 5,
     "top_panel_cornerpart": 2,
 }
+
+
+# family -> points that MUST fall inside a void, in the part's own frame.
+#
+# Counting round faces is not enough: a fillet is a cylindrical face too, so
+# a part whose pockets all failed to cut still passes DRILLED on its corner
+# rounds alone. That is exactly how a missing magnet pocket survived here.
+# Asking "is this point inside the solid" cannot be fooled that way.
+def _voids():
+    plate = 3.0
+    return {
+        # magnet pocket, opening down into the clip's gap
+        "acrylic_glass_cornerpart": [
+            (3.1, -5.5, plate + SPEC.panel_slot + SPEC.magnet_pocket_t / 2)
+        ],
+        # both magnet pockets, opening up out of the doorstop's top face
+        "doorstop": [
+            (-15.4, 0.0, -SPEC.magnet_pocket_t / 2),
+            (15.4, 0.0, -SPEC.magnet_pocket_t / 2),
+        ],
+        # the one O15 bore that pierces the back flange
+        "cornerpart_rear": [(-11.0, -19.5, 28.0)],
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_voids()))
+def test_family_pockets_are_actually_void(name):
+    import trimesh
+
+    from cadlib.meshops import _cq_as_trimesh
+
+    mod = importlib.import_module(f"parts.ikea_lack.{name}")
+    mesh: trimesh.Trimesh = _cq_as_trimesh(mod.build(), 0.1)
+    pts = _voids()[name]
+    inside = mesh.contains(pts)
+    for pt, solid in zip(pts, inside):
+        assert not solid, (
+            f"{name}: {pt} should be inside a pocket or bore, but the part is "
+            f"solid there — the cut removed nothing"
+        )
 
 
 @pytest.mark.parametrize("name", sorted(DRILLED))

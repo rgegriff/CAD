@@ -14,10 +14,23 @@ part's frame and the clip sandwiches it. Cut at 3.00 for a 3 mm sheet, like
 every other slot in the kit. Here it is `SPEC.panel_slot`, which grows the
 part to 3 + slot + 3 rather than thinning the plates.
 
-The donor's magnet pocket is 2.00-2.10 deep for a 2.0 mm magnet — flush at
-best, proud if it runs thick, and then the door closes on the magnet
-instead of the stop. `SPEC.magnet_pocket_t` fixes it, and matches
-`doorstop` so the closed gap is symmetric.
+The donor's magnet pocket is 2.00-2.10 deep for the 2.0 mm disc its BOM
+specifies — flush at best, proud if it runs thick, and then the door closes
+on the magnet instead of the stop. `SPEC.magnet_pocket_t` fixes that, and
+matches `doorstop` so the closed gap is symmetric.
+
+The magnets actually to hand are 6 x 3, not the BOM's 10 x 2, and the extra
+millimetre of thickness is the interesting half: a 3.15 pocket does not fit
+in the donor's 3.00 jaw. It would break through and show the magnet on the
+outside of the door. So `Params.plate` is derived — the jaw grows to keep
+its roof. The part is now taller in Z for two independent reasons, the sheet
+setting the gap and the magnet setting the jaws.
+
+Also modelled, both measured off the donor and both absent from the first
+attempt: a 45 deg cut across the +X+Y corner on the line x + y = 19, on both
+jaws; and the rim joining the jaws, which is 0.60 on -X against 2.00 on -Y.
+That 0.60 is about a wall and a half at a 0.4 nozzle and it is the only
+thing holding the two jaws together — `rim_x` if it wants thickening.
 
 Preview:  cad show ikea_lack.acrylic_glass_cornerpart
 """
@@ -37,7 +50,7 @@ REFERENCES = donor_refs("acrylic_glass_cornerpart")
 @dataclass
 class Params:
     side: float = 25.0       # donor
-    plate: float = 3.0       # donor: each jaw of the clip
+    donor_plate: float = 3.0     # donor: each jaw of the clip
 
     # The rim joining the jaws is NOT square: measured 0.60 on -X and 2.00
     # on -Y. 0.60 is about a wall and a half at a 0.4 nozzle, which is thin
@@ -54,6 +67,17 @@ class Params:
     magnet_roof: float = 0.75   # donor: material left above the pocket
     corner_r: float = 1.0    # donor breaks the -X-Y corner
 
+    @property
+    def plate(self) -> float:
+        """Jaw thickness — derived, because the magnet sets a floor on it.
+
+        The donor's 3.00 jaw holds its 2.25 pocket with 0.75 of roof. A 3 mm
+        magnet needs a 3.15 pocket, which would break clean through a 3.00
+        jaw and leave the magnet showing on the outside of the door. So the
+        jaw grows to keep the roof rather than the pocket silently venting.
+        """
+        return max(self.donor_plate, SPEC.magnet_pocket_t + self.magnet_roof)
+
 
 def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()
@@ -62,9 +86,6 @@ def build(p: Params | None = None) -> cq.Workplane:
     h = 2 * p.plate + slot
     half = p.side / 2
 
-    # Full block, then the panel gap cut out of the middle band, open on the
-    # two INNER faces (+X, +Y) where the panel arrives. The rim survives on
-    # the two outer faces and is what holds the jaws together.
     # Outer profile: the square with its +X+Y corner cut off at 45 deg.
     c = p.corner_cut
     body = (
@@ -87,11 +108,15 @@ def build(p: Params | None = None) -> cq.Workplane:
     )
     body = body.cut(gap)
 
-    # Magnet into the upper jaw, opening downward into the gap. Depth comes
-    # from SPEC so both mates match; the donor leaves 0.75 of roof above it.
+    # Magnet into the upper jaw, opening DOWNWARD into the gap, so the cut
+    # has to run UP into the jaw. "YX" has normal -Z, and cutBlind goes along
+    # -normal, so this cuts +Z. On an "XY" plane here it cuts -Z instead —
+    # straight into the gap, which is empty, removing nothing at all and
+    # leaving a valid part with no magnet pocket. Note "YX" swaps the local
+    # axes, so the point is (y, x).
     body = magnet_pockets(
-        body.copyWorkplane(cq.Workplane("XY", origin=(0, 0, p.plate + slot))),
-        [p.magnet_at],
+        body.copyWorkplane(cq.Workplane("YX", origin=(0, 0, p.plate + slot))),
+        [(p.magnet_at[1], p.magnet_at[0])],
         s,
     )
     return in_donor_frame(body, "acrylic_glass_cornerpart", top=False)
