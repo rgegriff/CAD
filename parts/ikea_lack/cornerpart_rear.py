@@ -32,11 +32,18 @@ The five O15 bores are driver clearance, not lightening. Four of them bottom
 out on the back flange with a plain screw hole through into the leg; the
 centre one carries no screw and stays open.
 
-Measured against the donor: +2.1% volume, 2.4 cm3 added over three sites and
-1.1 cm3 missing on 65 cm3. Every remaining site is one of the two intended
-changes — the inner fin sits 1.57 outboard because the slot is wider, and
-the clearance holes are genuinely clearance (4.0 on a 3.5 screw, 4.4 on M4)
-where the donor cut them nominal.
+There are TWO slots. The tower one takes the vertical panel. The second sits
+between the base plate and the slab — z 3..6, x 15..37.5, open outboard and
+at the front, closed by the back flange. It is left at the donor's 3.00 and
+NOT tied to SPEC.panel_slot, because what it receives is unconfirmed: if it
+takes acrylic it should be `SPEC.panel_slot` like the rest, which would make
+the part 1.57 taller. One line to change once that is known.
+
+Measured against the donor: -0.3% volume, 0.8 cm3 added over two sites and
+1.0 cm3 missing on 65 cm3. Every remaining site is one of the two intended
+changes — the inner fin sits 1.57 outboard because the tower slot is wider,
+and the clearance holes are genuinely clearance (4.0 on a 3.5 screw, 4.4 on
+M4) where the donor cut them nominal.
 
 Preview:  cad show ikea_lack.cornerpart_rear
 Verify:   cad diff ikea_lack.cornerpart_rear
@@ -87,7 +94,20 @@ class Params:
     # bore centres — plain, not countersunk, since the head bears on the bore
     # floor. The centre bore has no screw and stays open right through.
     through_bore: tuple[float, float] = (-11.0, 28.0)
-    slab_top: float = 52.95    # donor deck — the panel sits on this
+    slab_top: float = 53.0     # donor: top of the slab at x<=13
+    fin_z0: float = 54.0       # donor: the tower slot's floor, where the
+    #                            panel's bottom edge actually lands
+
+    # A second slot, between the base plate and the slab, open outboard (+X)
+    # and at the front (+Y) and closed by the back flange: donor z 3..6,
+    # x 15..37.5. Three millimetres, like every other slot in this kit.
+    slot_x0: float = 15.0
+    slot_h: float = 3.0
+
+    # The whole tower top is cut by ONE 45 deg plane through (y=-1.5, z=78).
+    # It meets the fin, which ends at y=4, at z=72.5 and the outer wall, which
+    # ends at y=11, at z=65.5 — both read off sections, both on this plane.
+    top_cut_y: float = -1.5
     slab_y1: float = 4.0       # donor: slab is 25 deep, y -21..4
     wall: float = 3.0          # donor
     back_wall_y1: float = -18.0    # donor: flange survives the bores
@@ -207,6 +227,27 @@ def _outer_wall(p: Params) -> cq.Workplane:
     )
 
 
+def _top_cut(p: Params) -> cq.Workplane:
+    """Everything above the tower's 45 deg top plane, as one cutter.
+
+    One plane, not a chamfer per feature: it runs through (y=top_cut_y,
+    z=height) at 45 deg toward +Y, so the fin and the outer wall each get
+    the break their own y-extent implies. Cutting once is why they agree.
+    """
+    over = 10.0
+    return (
+        cq.Workplane("YZ", origin=(p.x0, 0, 0))
+        .polyline([
+            (p.top_cut_y, p.height),
+            (p.y1 + over, p.height - (p.y1 + over - p.top_cut_y)),
+            (p.y1 + over, p.height + over),
+            (p.top_cut_y, p.height + over),
+        ])
+        .close()
+        .extrude(p.x1 - p.x0)
+    )
+
+
 def post(p: Params | None = None) -> cq.Workplane:
     """The pedestal in the donor's own centred frame, corner at x0/y0."""
     p = p or Params()
@@ -223,9 +264,15 @@ def post(p: Params | None = None) -> cq.Workplane:
 
     # -- slab, in two steps ----------------------------------------------
     body = base
-    body = body.union(_slab(p, p.x1, p.base_h, p.step_z, chamfer=True))
+    # Below the second slot the slab stops short at slot_x0; above it, the
+    # slab runs full width again. That gap IS the slot.
+    slot_z1 = p.base_h + p.slot_h
+    body = body.union(_slab(p, p.slot_x0, p.base_h, slot_z1))
+    body = body.union(_slab(p, p.x1, slot_z1, p.step_z, chamfer=True))
     body = body.union(_slab(p, p.step_x, p.step_z, p.slab_top))
-    body = body.union(_flange(p, p.x0, p.x1, p.step_z, p.back_wall_z, +1))
+    # The flange runs the full width from the base plate up, not just from
+    # the step — it is what closes the back of that slot.
+    body = body.union(_flange(p, p.x0, p.x1, p.base_h, p.back_wall_z, +1))
     body = body.union(_outer_wall(p))
 
     # -- tower: outer wall, slot, inner fin, on a back flange ------------
@@ -238,12 +285,14 @@ def post(p: Params | None = None) -> cq.Workplane:
 
     # tower flange, broken at its own free end (x=-19, z=78)
     flange = _flange(p, p.x0, p.tower_x1, p.slab_top, p.height, +1)
+    # The fin starts at the slot floor, above the slab top.
     fin = (
         cq.Workplane("XY")
-        .box(p.wall, p.slab_y1 - p.y0, tz, centered=False)
-        .translate((p.x0 + p.wall + slot, p.y0, p.slab_top))
+        .box(p.wall, p.slab_y1 - p.y0, p.height - p.fin_z0, centered=False)
+        .translate((p.x0 + p.wall + slot, p.y0, p.fin_z0))
     )
     body = body.union(flange).union(fin)
+    body = body.cut(_top_cut(p))
 
     # -- lightening bores through Y --------------------------------------
     # Start the cutter ON the slab's front face and extrude INTO the part.
