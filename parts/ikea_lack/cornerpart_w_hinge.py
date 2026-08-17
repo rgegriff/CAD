@@ -48,20 +48,22 @@ def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()
     s = SPEC
 
-    post = replace(PostParams(), height=p.height, screw_z=(30.0,))
+    # Same pedestal, stopped at 53 with no tower: slab_top == height takes
+    # the tower branch out of post().
+    post = replace(PostParams(), height=p.height, slab_top=p.height)
     body = build_post(post)
 
     # socket for the hinge knuckle, opening on the front face
     x, z = p.knuckle_at
     body = (
-        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.arm_y, 0)))
+        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.slab_y1, 0)))
         .pushPoints([(x, z)])
         .circle((p.knuckle_d + 2 * s.fit.pin_clr) / 2)
         .cutBlind(-p.knuckle_depth)
     )
     # and the pin bore through it
     body = (
-        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.arm_y, 0)))
+        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.slab_y1, 0)))
         .pushPoints([(x, z)])
         .circle(s.pin_bore / 2)
         .cutThruAll()
@@ -69,7 +71,7 @@ def build(p: Params | None = None) -> cq.Workplane:
     # driver access to the leg screw behind the leaf
     ax, az = p.access_at
     body = (
-        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.arm_y, 0)))
+        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.slab_y1, 0)))
         .pushPoints([(ax, az)])
         .circle(p.access_d / 2)
         .cutBlind(-post.wall)
