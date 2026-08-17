@@ -31,7 +31,9 @@ EXPECTED = {
     "grip": (120.0, 23.0, 20.0),
     "led_mount": (205.0, 19.25, 31.5),
     "top_panel_holder": (55.0, 55.0, 6.0),
-    "acrylic_glass_cornerpart": (25.0, 25.0, 9.0),
+    # a clip: two 3 mm jaws either side of the panel slot, so it grows in Z
+    # with the stock exactly as the holder section does
+    "acrylic_glass_cornerpart": (25.0, 25.0, 6.0 + SPEC.panel_slot),
     "cornerpart_rear": (78.0, 42.0, 78.0),
     "cornerpart_w_hinge": (78.0, 42.0, 53.0),
     "top_panel_cornerpart": (70.0, 70.0, 70.0),

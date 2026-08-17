@@ -24,8 +24,9 @@ from dataclasses import dataclass, replace
 import cadquery as cq
 
 from .cornerpart_rear import Params as PostParams
-from .cornerpart_rear import build as build_post
+from .cornerpart_rear import post as build_post
 from .lack import SPEC, donor_refs
+from .sections import in_donor_frame
 
 
 # Donor STL this family replaces. polyview and `cad views` draw it in
@@ -67,12 +68,13 @@ def build(p: Params | None = None) -> cq.Workplane:
     )
     # driver access to the leg screw behind the leaf
     ax, az = p.access_at
-    return (
+    body = (
         body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.arm_y, 0)))
         .pushPoints([(ax, az)])
         .circle(p.access_d / 2)
         .cutBlind(-post.wall)
     )
+    return in_donor_frame(body, "cornerpart_w_hinge", top=False)
 
 
 def mirrored(p: Params | None = None) -> cq.Workplane:

@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import cadquery as cq
 
 from .lack import SPEC, donor_refs
-from .sections import csink_screws
+from .sections import csink_screws, in_donor_frame
 
 
 # Donor STL this family replaces. polyview and `cad views` draw it in
@@ -47,7 +47,14 @@ class Params:
     corner_r: float = 1.0
 
 
-def build(p: Params | None = None) -> cq.Workplane:
+def post(p: Params | None = None) -> cq.Workplane:
+    """The corner post in its OWN frame: corner at the origin, arms along +X/+Y.
+
+    Kept separate from build() because `cornerpart_w_hinge` adds its knuckle
+    and access bores at absolute coordinates in this frame. If it consumed
+    the donor-framed build() instead, those cuts would be placed against an
+    XY-centred body and silently miss it.
+    """
     p = p or Params()
     s = SPEC
     slot = s.panel_slot
@@ -90,6 +97,11 @@ def build(p: Params | None = None) -> cq.Workplane:
         s,
     )
     return body.edges("|Z").fillet(p.corner_r)
+
+
+def build(p: Params | None = None) -> cq.Workplane:
+    # Stands up from the tabletop, so datum the base to the donor's z=0.
+    return in_donor_frame(post(p), "cornerpart_rear", top=False)
 
 
 def show():

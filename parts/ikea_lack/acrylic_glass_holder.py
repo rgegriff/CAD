@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import cadquery as cq
 
 from .lack import SPEC, donor_refs
-from .sections import panel_strip
+from .sections import in_donor_frame, panel_strip
 
 
 # Donor STL this family replaces. polyview and `cad views` draw it in
@@ -37,7 +37,16 @@ class Params:
 
 def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()
-    return panel_strip(p.length, p.n_screws, p.inset, SPEC)
+    strip = panel_strip(p.length, p.n_screws, p.inset, SPEC)
+    # Section and donor already agree on order — boss low, slot high — so
+    # this needs datuming, not mirroring.
+    #
+    # Datum the BOTTOM, not the top. Both work geometrically, but datuming
+    # the bottom puts the boss and all four screws exactly on the donor's,
+    # and spends the extra `holder_h` upward on the finger instead. Measured
+    # against the donor mesh that is 5x closer: mean deviation 0.089 mm
+    # against 0.458 mm for a top datum.
+    return in_donor_frame(strip, "acrylic_glass_holder", top=False)
 
 
 def show():

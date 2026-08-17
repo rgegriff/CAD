@@ -35,6 +35,34 @@ import cadquery as cq
 from .lack import SPEC, Spec
 
 
+def in_donor_frame(obj: cq.Workplane, family: str, *, top: bool = True) -> cq.Workplane:
+    """Move a built part into its donor STL's coordinate frame.
+
+    XY-centred, because `cad diff` XY-centres the donor mesh; and Z set from
+    `DONOR_Z`, because diff leaves Z untouched. Without both, diff compares
+    two solids that don't overlap and reports every millimetre as added AND
+    missing — a number that looks like a catastrophic shape error when the
+    shape may be perfect.
+
+    `top=True` datums the part's top face to the donor's z_max, which is what
+    you want when a part hangs off a surface (the strips, the doorstop).
+    `top=False` datums the bottom to z_min, for parts that stand up from one
+    (the corner posts).
+    """
+    from .lack import DONOR_Z
+
+    vals = obj.vals()
+    shape = vals[0] if len(vals) == 1 else cq.Compound.makeCompound(vals)
+    bb = shape.BoundingBox()
+    zlo, zhi = DONOR_Z[family]
+    dz = (zhi - bb.zmax) if top else (zlo - bb.zmin)
+    return obj.translate((
+        -(bb.xmin + bb.xmax) / 2,
+        -(bb.ymin + bb.ymax) / 2,
+        dz,
+    ))
+
+
 def flare_run(s: Spec | None = None, angle: float | None = None) -> float:
     """Depth the lead-in taper occupies, from the target flare and angle.
 

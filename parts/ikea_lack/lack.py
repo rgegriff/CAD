@@ -334,6 +334,31 @@ def donor(family: str) -> str:
         ) from None
 
 
+# family -> the donor STL's own (z_min, z_max).
+#
+# `cad diff` XY-centres the donor mesh and leaves Z alone, comparing against
+# our part as built. So a part is only scoreable if it is XY-centred AND
+# shares the donor's Z datum. Get that wrong and diff reports 100% added and
+# 100% missing — two solids that never overlap — which says nothing about
+# whether the shape is right. Half of these hang DOWN from z=0 and half
+# stand UP from it; there is no convention to guess, only to record.
+DONOR_Z = {
+    "acrylic_glass_cornerpart": (0.00, 9.00),
+    "acrylic_glass_holder": (-20.00, 0.00),
+    "connector_base_tabletop": (0.00, 53.00),
+    "cornerpart_rear": (0.00, 78.00),
+    "cornerpart_w_hinge": (0.00, 53.00),
+    "doorstop": (-14.00, 0.00),
+    "grip": (0.00, 20.00),
+    "grip_cover": (0.00, 4.00),
+    "hinge": (0.00, 9.00),
+    "led_mount": (-27.00, 4.50),
+    "top_acrylic_panel_holder": (-20.00, 0.00),
+    "top_panel_cornerpart": (-5.00, 65.00),
+    "top_panel_holder": (-55.00, 0.00),
+}
+
+
 def donor_refs(family: str) -> list[str]:
     """REFERENCES entry for a family — the donor STL, if it's on this machine.
 
