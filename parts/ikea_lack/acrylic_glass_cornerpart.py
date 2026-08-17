@@ -3,6 +3,18 @@
 Clips the corner of a door panel and brings the mating half of the magnetic
 closer; `doorstop` carries the other half.
 
+THIS PART IS ALSO THE FIT COUPON. It is small, quick, and it happens to
+carry both fits that matter — the panel slot and a magnet pocket — so
+printing one tells you whether the sheet slides in and whether the magnet
+seats, without a separate calibration print. Adjust `Fits.panel_clr` and
+`Fits.magnet_clr` against it and every other family inherits the result.
+
+It prints rotated 90 deg about Y. Flat, the panel gap has to be bridged and
+the bridge underside IS the face that clamps the sheet; rotated, both jaws
+are vertical walls and nothing is bridged. That rotation lays the magnet
+bore on its side, which is why the pocket is teardropped — see
+`sections.magnet_pockets`.
+
 Donor: IL2_acrylic_glass_cornerpart_x2.stl, 25 x 25 x 9. Deck levels tell
 the construction: solid 0..3, a 3.00 mm gap 3..6, solid 6..9, with a Ø10.50
 magnet pocket floored at 8.25. So it is a clip, not a block — a lower plate
@@ -66,6 +78,7 @@ class Params:
     magnet_at: tuple[float, float] = (3.1, -5.5)   # donor
     magnet_roof: float = 0.75   # donor: material left above the pocket
     corner_r: float = 1.0    # donor breaks the -X-Y corner
+    teardrop: bool = True    # 45 deg roof on the bore; see the docstring
 
     @property
     def plate(self) -> float:
@@ -114,10 +127,14 @@ def build(p: Params | None = None) -> cq.Workplane:
     # straight into the gap, which is empty, removing nothing at all and
     # leaving a valid part with no magnet pocket. Note "YX" swaps the local
     # axes, so the point is (y, x).
+    # Teardropped because this prints rotated 90 deg about Y — which puts the
+    # bore horizontal. On a "YX" plane local +y is global +X, and after that
+    # rotation global -X is up on the bed, so "up" here is local -y: 270 deg.
     body = magnet_pockets(
         body.copyWorkplane(cq.Workplane("YX", origin=(0, 0, p.plate + slot))),
         [(p.magnet_at[1], p.magnet_at[0])],
         s,
+        teardrop=270.0 if p.teardrop else None,
     )
     return in_donor_frame(body, "acrylic_glass_cornerpart", top=False)
 

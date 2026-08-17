@@ -55,6 +55,8 @@ LAYOUT_GAP = 20.0
 # are the parts the 3.00 mm slot actually ruins. Phase 3 is the magnets.
 # The rest is faithful re-modelling and can wait.
 FAMILIES = {
+    # acrylic_glass_cornerpart doubles as the fit coupon: small, quick, and
+    # it carries both fits that matter — panel slot and magnet pocket.
     "coupon":                   (1,  "fit calibration — settles every clearance", 1),
     "acrylic_glass_holder":     (14, "panel retainer strip, 197 long",            2),
     "cornerpart_rear":          (4,  "rear corner bracket, wraps the leg",        2),

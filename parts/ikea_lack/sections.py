@@ -194,15 +194,57 @@ def csink_screws(
     )
 
 
+def _teardrop_wire(wp: cq.Workplane, r: float, up_deg: float) -> cq.Workplane:
+    """A circle of radius `r` capped with a 45 deg roof pointing `up_deg`.
+
+    A round bore printed with its axis horizontal has no support at the top:
+    the arc within 45 deg of the apex spans a chord of 1.41*r and its apex
+    sits 0.29*r above the last supported point, so it droops. On a O6.4
+    pocket that is 0.94 mm of unsupported span, and real droop of 0.2-0.4 mm
+    eats the whole 0.20/side clearance — the magnet then will not go in.
+
+    A teardrop removes the overhang entirely rather than paying for it in
+    clearance, so the fit stays tight and the part prints either way up. The
+    peak adds 0.41*r of height and nothing else changes.
+    """
+    a = math.radians(up_deg)
+    ux, uy = math.cos(a), math.sin(a)          # "up" in the workplane
+    px, py = -uy, ux                           # perpendicular to it
+    h = r / math.sqrt(2)
+
+    def pt(along, across):
+        return (ux * along + px * across, uy * along + py * across)
+
+    return (
+        wp.moveTo(*pt(h, h))
+        .lineTo(*pt(r * math.sqrt(2), 0.0))    # the apex
+        .lineTo(*pt(h, -h))
+        .threePointArc(pt(-r, 0.0), pt(h, h))  # the remaining 270 deg
+        .close()
+    )
+
+
 def magnet_pockets(
     wp: cq.Workplane,
     points: list[tuple[float, float]],
     s: Spec | None = None,
+    teardrop: float | None = None,
 ) -> cq.Workplane:
-    """Blind magnet pockets — same depth on both mates, never proud."""
+    """Blind magnet pockets — same depth on both mates, never proud.
+
+    `teardrop` is the angle, in the workplane's own local frame, of whichever
+    direction ends up pointing UP on the bed. Pass it when the part is printed
+    with this bore horizontal; leave it None when the bore prints vertical and
+    a plain circle is fine.
+    """
     s = s or SPEC
-    return (
-        wp.pushPoints(points)
-        .circle(s.magnet_pocket_d / 2)
-        .cutBlind(-s.magnet_pocket_t)
-    )
+    r = s.magnet_pocket_d / 2
+    if teardrop is None:
+        return wp.pushPoints(points).circle(r).cutBlind(-s.magnet_pocket_t)
+
+    body = wp
+    for x, y in points:
+        body = _teardrop_wire(
+            body.copyWorkplane(wp).center(x, y), r, teardrop
+        ).cutBlind(-s.magnet_pocket_t)
+    return body
