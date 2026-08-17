@@ -28,10 +28,15 @@ the back wall and tower flange are broken 4 x 4 at their free ends, and the
 outer wall's front edge is a stepped ramp, not square. All of that is
 modelled, taken off vertical sections.
 
-Measured against the donor: +2.4% volume, 2.6 cm3 added and 1.1 cm3 missing
-on 65 cm3. What remains is almost entirely the one intended change — the
-inner fin sits 1.57 outboard because the slot is wider — plus countersink
-profile and small breaks around the bore mouths.
+The five O15 bores are driver clearance, not lightening. Four of them bottom
+out on the back flange with a plain screw hole through into the leg; the
+centre one carries no screw and stays open.
+
+Measured against the donor: +2.1% volume, 2.4 cm3 added over three sites and
+1.1 cm3 missing on 65 cm3. Every remaining site is one of the two intended
+changes — the inner fin sits 1.57 outboard because the slot is wider, and
+the clearance holes are genuinely clearance (4.0 on a 3.5 screw, 4.4 on M4)
+where the donor cut them nominal.
 
 Preview:  cad show ikea_lack.cornerpart_rear
 Verify:   cad diff ikea_lack.cornerpart_rear
@@ -76,8 +81,11 @@ class Params:
         (21.0, 43.0), (11.0, 53.0), (11.0, 65.5), (-1.5, 78.0),
     )
 
-    # Only the centre bore goes right through the back flange; the other four
-    # stop at it. One r=7.50 hole shows in a section at y=-19.5, not five.
+    # The O15s are driver clearance, not lightening: each of the four corner
+    # ones bottoms out on the flange with a plain screw hole through it into
+    # the leg. A section at y=-19.5 shows four r=1.75 holes at exactly the
+    # bore centres — plain, not countersunk, since the head bears on the bore
+    # floor. The centre bore has no screw and stays open right through.
     through_bore: tuple[float, float] = (-11.0, 28.0)
     slab_top: float = 52.95    # donor deck — the panel sits on this
     slab_y1: float = 4.0       # donor: slab is 25 deep, y -21..4
@@ -145,7 +153,7 @@ def _slab(p: Params, x1: float, z0: float, z1: float,
     and the slab above it can't drift apart.
     """
     if chamfer:
-        (cx, cy), (ex, ey) = _chamfer_line(p)
+        (cx, cy), (_ex, ey) = _chamfer_line(p)
         # where that 45 deg line crosses the slab's front face
         x_at_front = cx + (cy - p.slab_y1)
         body = (
@@ -259,16 +267,40 @@ def post(p: Params | None = None) -> cq.Workplane:
 
 
 def _drill(p: Params, body: cq.Workplane, s) -> cq.Workplane:
-    """The measured screw pattern. Each plane sits on the face you drive from,
-    normal pointing out of the material, because cskHole cuts along -normal."""
+    """The measured screw pattern.
+
+    Each plane sits on the face you DRIVE FROM, normal out of the material,
+    because cskHole cuts along -normal. Which face that is comes off the
+    donor's hole stacks, not from what seems natural:
+
+      base   taper 3.55->1.85 over z 0.00->1.70, then the bore  -> head at
+             the UNDERSIDE, so the plane is "YX" (normal -Z) at z=0
+      wall   taper 3.55->1.85 over x -39.00->-37.30              -> head on
+             the OUTER face, so "ZY" (normal -X) at x=-39
+      flange bore first, then taper 1.85->3.85 to y=-18.10       -> head on
+             the inner face, "ZX" (normal +Y) at y=-18
+
+    Getting base and wall backwards puts both countersinks on the far side of
+    their plate — the hole still drills, and nothing in an envelope or
+    validity check notices.
+    """
     body = csink_screws(
-        body.copyWorkplane(cq.Workplane("XY", origin=(0, 0, p.base_h))),
-        [p.base_screw], s,
+        body.copyWorkplane(cq.Workplane("YX", origin=(0, 0, 0))),
+        [(p.base_screw[1], p.base_screw[0])], s,
     )
     body = csink_screws(
-        body.copyWorkplane(cq.Workplane("YZ", origin=(p.x0 + p.wall, 0, 0))),
-        [p.wall_screw], s,
+        body.copyWorkplane(cq.Workplane("ZY", origin=(p.x0, 0, 0))),
+        [(p.wall_screw[1], p.wall_screw[0])], s,
     )
+    # plain screw holes at the bottom of each driver-clearance bore
+    seats = [b for b in p.bores if b != p.through_bore]
+    if seats:
+        body = (
+            body.copyWorkplane(cq.Workplane("ZX", origin=(0, p.back_wall_y1, 0)))
+            .pushPoints([(z, x) for x, z in seats])
+            .circle(s.screw_hole / 2)
+            .cutBlind(-(p.back_wall_y1 - p.y0))
+        )
     pts = [p.back_screw]
     if p.height > p.slab_top:
         pts.append(p.tower_screw)
