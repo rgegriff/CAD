@@ -81,7 +81,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 
 def mirrored(p: Params | None = None) -> cq.Workplane:
-    return build(p).mirror("YZ")
+    return build(p).mirror("XZ")
 
 
 def show():

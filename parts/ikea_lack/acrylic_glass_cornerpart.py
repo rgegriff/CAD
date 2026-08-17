@@ -38,9 +38,21 @@ REFERENCES = donor_refs("acrylic_glass_cornerpart")
 class Params:
     side: float = 25.0       # donor
     plate: float = 3.0       # donor: each jaw of the clip
-    rim: float = 2.0         # donor: outer wall joining the two plates
+
+    # The rim joining the jaws is NOT square: measured 0.60 on -X and 2.00
+    # on -Y. 0.60 is about a wall and a half at a 0.4 nozzle, which is thin
+    # for the only thing holding the two jaws together — see the note in the
+    # module docstring.
+    rim_x: float = 0.6       # donor
+    rim_y: float = 2.0       # donor
+
+    # 45 deg cut across the +X+Y corner, on the line x + y = 19: it passes
+    # through (7,12), (9,10) and (11,8) exactly, and appears on both jaws.
+    corner_cut: float = 6.0  # leg, = side/2 - 6.5
+
     magnet_at: tuple[float, float] = (3.1, -5.5)   # donor
-    corner_r: float = 1.0    # donor breaks the outside corner
+    magnet_roof: float = 0.75   # donor: material left above the pocket
+    corner_r: float = 1.0    # donor breaks the -X-Y corner
 
 
 def build(p: Params | None = None) -> cq.Workplane:
@@ -53,24 +65,30 @@ def build(p: Params | None = None) -> cq.Workplane:
     # Full block, then the panel gap cut out of the middle band, open on the
     # two INNER faces (+X, +Y) where the panel arrives. The rim survives on
     # the two outer faces and is what holds the jaws together.
+    # Outer profile: the square with its +X+Y corner cut off at 45 deg.
+    c = p.corner_cut
     body = (
         cq.Workplane("XY")
-        .rect(p.side, p.side)
+        .polyline([
+            (-half, -half), (half, -half), (half, half - c),
+            (half - c, half), (-half, half),
+        ])
+        .close()
         .extrude(h)
         .edges("|Z")
         .fillet(p.corner_r)
     )
+
+    # The gap between the jaws, leaving the L-shaped rim on -X and -Y.
     gap = (
         cq.Workplane("XY")
-        .box(
-            p.side - p.rim + 1, p.side - p.rim + 1, slot,
-            centered=(False, False, False),
-        )
-        .translate((-half + p.rim, -half + p.rim, p.plate))
+        .box(p.side, p.side, slot, centered=(False, False, False))
+        .translate((-half + p.rim_x, -half + p.rim_y, p.plate))
     )
     body = body.cut(gap)
 
-    # magnet into the upper jaw, opening downward into the gap
+    # Magnet into the upper jaw, opening downward into the gap. Depth comes
+    # from SPEC so both mates match; the donor leaves 0.75 of roof above it.
     body = magnet_pockets(
         body.copyWorkplane(cq.Workplane("XY", origin=(0, 0, p.plate + slot))),
         [p.magnet_at],
@@ -81,7 +99,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 def mirrored(p: Params | None = None) -> cq.Workplane:
     """The other hand — donor ships it as a separate STL; we mirror."""
-    return build(p).mirror("YZ")
+    return build(p).mirror("XY")
 
 
 def show():

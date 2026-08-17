@@ -83,7 +83,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 def mirrored(p: Params | None = None) -> cq.Workplane:
     """The other hand. Two prints from one model, per the donor's x2 + x2."""
-    return build(p).mirror("YZ")
+    return build(p).mirror("XY")
 
 
 def show():

@@ -67,6 +67,18 @@ def build(p: Params | None = None) -> cq.Workplane:
     )
 
 
+def mirrored(p: Params | None = None) -> cq.Workplane:
+    """The other hand, x2 of the x4.
+
+    Flipped in Z, not in X. Every mirrored twin in this kit except
+    top_panel_cornerpart is a Z flip — the donor's mirrored STLs have the
+    same x and y bounds as their base and a negated z. Mirroring the wrong
+    axis still yields a valid solid of the right envelope, so nothing but a
+    comparison against the donor catches it.
+    """
+    return build(p).mirror("XY")
+
+
 def show():
     from cadlib.preview import show_object
 

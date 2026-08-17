@@ -39,8 +39,19 @@ EXPECTED = {
     "top_panel_cornerpart": (70.0, 70.0, 70.0),
 }
 
-# families shipping a second hand from one model rather than a second STL
-MIRRORED = ("cornerpart_w_hinge", "top_panel_cornerpart")
+# family -> the axis plane its donor twin is mirrored across.
+#
+# Read off the donor STLs' bounds, not assumed: a mirrored twin has one axis
+# negated and the others unchanged. Three of the four flip in Z; only
+# top_panel_cornerpart flips in Y. Mirroring the wrong axis still produces a
+# valid solid with the right envelope and the right volume, so validity,
+# envelope and volume checks all pass — only the bounds tell you.
+MIRRORED = {
+    "acrylic_glass_cornerpart": "XY",
+    "cornerpart_w_hinge": "XY",
+    "hinge": "XY",
+    "top_panel_cornerpart": "XZ",
+}
 
 
 def _built():
@@ -95,7 +106,7 @@ def test_slot_carriers_track_the_stock():
     assert s.holder_h > base, "holder height must grow with thicker stock"
 
 
-@pytest.mark.parametrize("name", MIRRORED)
+@pytest.mark.parametrize("name", sorted(MIRRORED))
 def test_mirror_is_generated_not_modelled(name):
     """The donor ships mirrored twins as separate STLs; we mirror one model."""
     mod = importlib.import_module(f"parts.ikea_lack.{name}")
@@ -106,6 +117,31 @@ def test_mirror_is_generated_not_modelled(name):
     assert (bbb.xlen, bbb.ylen, bbb.zlen) == pytest.approx(
         (abb.xlen, abb.ylen, abb.zlen)
     )
+
+
+@pytest.mark.parametrize("name", sorted(MIRRORED))
+def test_mirror_flips_the_axis_the_donor_flips(name):
+    """Which axis, not just that it mirrors.
+
+    The wrong axis passes every other check in this file, so compare the
+    signed offset: the flipped axis has its bounds negated, the other two
+    are untouched.
+    """
+    mod = importlib.import_module(f"parts.ikea_lack.{name}")
+    a = mod.build().val().BoundingBox()
+    b = mod.mirrored().val().BoundingBox()
+    flipped = {"YZ": "x", "XZ": "y", "XY": "z"}[MIRRORED[name]]
+    for axis in "xyz":
+        lo_a, hi_a = getattr(a, f"{axis}min"), getattr(a, f"{axis}max")
+        lo_b, hi_b = getattr(b, f"{axis}min"), getattr(b, f"{axis}max")
+        if axis == flipped:
+            assert (lo_b, hi_b) == pytest.approx((-hi_a, -lo_a), abs=1e-6), (
+                f"{name}: {axis} should be negated by the mirror"
+            )
+        else:
+            assert (lo_b, hi_b) == pytest.approx((lo_a, hi_a), abs=1e-6), (
+                f"{name}: {axis} should be untouched by the mirror"
+            )
 
 
 def test_every_donor_family_is_modelled():
