@@ -97,7 +97,6 @@ class Params:
     # x-space primitives; their z-space partners come off the mirror
     step_x: float = 14.0       # donor
     tower_x1: float = -19.0    # donor: how far the tower's flange runs
-    slot_x0: float = 15.0      # donor: inboard end of the second slot
 
     edge_ch: float = 4.0       # 45 deg breaks on outboard top corners
     step_fillet: float = 1.0   # donor r=1.00 where the slab steps in at x=14
@@ -159,8 +158,24 @@ class Params:
         return self.tower_x1 + self.mir
 
     @property
+    def slot_x0(self) -> float:
+        """Inboard end of the horizontal slot — the same plane as the slab's
+        outboard face, not 1 mm outboard of it.
+
+        The donor offsets these by 1 mm (slot wall 15.00, slab face 14.00,
+        and their mirror partners 54.00 and 53.00). Deliberately not copied:
+        that offset leaves the fin standing 1 mm clear of the block it should
+        bear on, which is a floating finger, and leaves this wall out of
+        plane with the bored box for no reason anyone could name. Collapsing
+        each pair to one number seats the fin and squares the wall, and costs
+        1 mm against the donor in two symmetric places.
+        """
+        return self.step_x
+
+    @property
     def fin_z0(self) -> float:
-        return self.slot_x0 + self.mir
+        """Mirror partner of slot_x0 — so the fin bears on the slab top."""
+        return self.slab_top
 
     @property
     def chamfer_pts(self) -> tuple[tuple[float, float], ...]:
