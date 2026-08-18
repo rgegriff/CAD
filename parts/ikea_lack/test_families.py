@@ -45,8 +45,10 @@ EXPECTED = {
     "acrylic_glass_cornerpart_mirrored": (
         25.0, 25.0, 2 * _clip_jaw() + SPEC.panel_slot,
     ),
-    "cornerpart_rear": (78.0, 42.0, 78.0),
-    "cornerpart_w_hinge": (78.0, 42.0, 53.0),
+    # laid down for printing: +90 about X, so the donor's (x, y, z)
+    # becomes (x, z, y). See sections.to_print_frame.
+    "cornerpart_rear": (78.0, 78.0, 42.0),
+    "cornerpart_w_hinge": (78.0, 53.0, 42.0),
     "top_panel_cornerpart": (70.0, 70.0, 70.0),
 }
 
@@ -63,6 +65,25 @@ MIRRORED = {
     "hinge": "XY",
     "top_panel_cornerpart": "XZ",
 }
+
+
+
+def _probe(name, pt):
+    """A donor-frame probe point, moved into the part's own frame.
+
+    The cornerparts are laid down for printing, so points measured off the
+    donor have to go through the same transform or they land nowhere near the
+    feature. Derived from DONOR_Z and DONOR_BBOX rather than hardcoded, so it
+    cannot drift from what to_print_frame actually does.
+    """
+    from parts.ikea_lack.lack import DONOR_BBOX, DONOR_Z, PRINT_FRAME
+
+    if name not in PRINT_FRAME:
+        return pt
+    x, y, z = pt
+    zlo, zhi = DONOR_Z[name]
+    half_y = DONOR_BBOX[name][1] / 2
+    return (x, -z + (zlo + zhi) / 2, y + half_y)
 
 
 def _built():
@@ -238,7 +259,7 @@ def test_family_has_no_invented_holes(name):
 
     mod = importlib.import_module(f"parts.ikea_lack.{name}")
     mesh: trimesh.Trimesh = _cq_as_trimesh(mod.build(), 0.1)
-    pts = _solids()[name]
+    pts = [_probe(name, q) for q in _solids()[name]]
     for pt, solid in zip(pts, mesh.contains(pts)):
         assert solid, (
             f"{name}: {pt} should be solid — the donor has no feature there"
@@ -254,6 +275,7 @@ def test_family_pockets_are_actually_void(name):
     mod = importlib.import_module(f"parts.ikea_lack.{name}")
     mesh: trimesh.Trimesh = _cq_as_trimesh(mod.build(), 0.1)
     pts = _voids()[name]
+    pts = [_probe(name, q) for q in pts]
     inside = mesh.contains(pts)
     for pt, solid in zip(pts, inside):
         assert not solid, (

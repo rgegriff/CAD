@@ -248,3 +248,33 @@ def magnet_pockets(
             body.copyWorkplane(wp).center(x, y), r, teardrop
         ).cutBlind(-s.magnet_pocket_t)
     return body
+
+
+def to_print_frame(obj: cq.Workplane, spin: float = 90.0) -> cq.Workplane:
+    """Lay a part on its largest face, ready to slice.
+
+    These brackets sit in the model the way they sit in the enclosure —
+    standing up on a leg — which is not how you print them. Their biggest
+    single planar face is the back flange (3140 mm2 on cornerpart_w_hinge
+    against the base plate's 2851), so +90 degrees about X puts that face on
+    the bed. Measured, not assumed: `cq` face normals after the rotation
+    report (0, 0, -1).
+
+    It also happens to be the right orientation for the geometry — the O15
+    bores end up vertical, and the horizontal panel slot becomes a vertical
+    gap instead of a 24 mm bridge whose underside is a panel-clamping face.
+
+    Datums afterwards so the part sits XY-centred with its base on z=0, which
+    is what `cad diff` expects to compare against. The reference has to be put
+    through the same transform to stay comparable — see
+    `tools/make_print_refs.py`.
+    """
+    out = obj.rotate((0, 0, 0), (1, 0, 0), spin)
+    vals = out.vals()
+    shape = vals[0] if len(vals) == 1 else cq.Compound.makeCompound(vals)
+    bb = shape.BoundingBox()
+    return out.translate((
+        -(bb.xmin + bb.xmax) / 2,
+        -(bb.ymin + bb.ymax) / 2,
+        -bb.zmin,
+    ))

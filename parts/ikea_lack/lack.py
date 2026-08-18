@@ -372,6 +372,34 @@ DONOR_Z = {
 }
 
 
+# Families laid down for printing, and the rotation that does it (degrees
+# about X). A part standing the way it sits in the enclosure is not a part
+# ready to slice; see sections.to_print_frame for why +90 is the answer here.
+PRINT_FRAME = {
+    "cornerpart_rear": 90.0,
+    "cornerpart_w_hinge": 90.0,
+}
+
+# Print-frame references live under build/, which is gitignored, because they
+# are derived from Rettex31's STLs and this repo does not redistribute them.
+# Regenerate with `python -m parts.ikea_lack.tools.make_print_refs`.
+PRINT_REF_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "build", "print_refs",
+)
+
+
+def print_refs(family: str) -> list[str]:
+    """REFERENCES for a print-framed family: the donor put through the same
+    rotation, so `cad diff` still compares like with like.
+
+    Empty when they have not been generated, so a preview still opens — the
+    part is fine without a reference, only the comparison is lost.
+    """
+    path = os.path.join(PRINT_REF_DIR, f"{family}.stl")
+    return [path] if os.path.isfile(path) else []
+
+
 def donor_refs(family: str) -> list[str]:
     """REFERENCES entry for a family — the donor STL, if it's on this machine.
 

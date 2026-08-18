@@ -55,10 +55,11 @@ from dataclasses import dataclass
 
 import cadquery as cq
 
-from .lack import SPEC, donor_refs
-from .sections import csink_screws, in_donor_frame
+from .lack import SPEC, print_refs
+from .sections import csink_screws, in_donor_frame, to_print_frame
 
-REFERENCES = donor_refs("cornerpart_rear")
+# Print-frame reference, matching the part's own orientation.
+REFERENCES = print_refs("cornerpart_rear")
 
 
 @dataclass
@@ -461,7 +462,9 @@ def _drill(p: Params, body: cq.Workplane, s) -> cq.Workplane:
 
 
 def build(p: Params | None = None) -> cq.Workplane:
-    return in_donor_frame(post(p), "cornerpart_rear", top=False)
+    return to_print_frame(
+        in_donor_frame(post(p), "cornerpart_rear", top=False)
+    )
 
 
 def show():

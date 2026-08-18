@@ -33,10 +33,11 @@ import cadquery as cq
 
 from .cornerpart_rear import Params as PostParams
 from .cornerpart_rear import post as build_post
-from .lack import SPEC, donor_refs
-from .sections import in_donor_frame
+from .lack import SPEC, print_refs
+from .sections import in_donor_frame, to_print_frame
 
-REFERENCES = donor_refs("cornerpart_w_hinge")
+# Print-frame reference, matching the part's own orientation.
+REFERENCES = print_refs("cornerpart_w_hinge")
 
 
 @dataclass
@@ -220,7 +221,9 @@ def build(p: Params | None = None) -> cq.Workplane:
         .circle(s.screw_hole / 2)
         .cutBlind(-(post.back_wall_y1 - post.y0))
     )
-    return in_donor_frame(body, "cornerpart_w_hinge", top=False)
+    return to_print_frame(
+        in_donor_frame(body, "cornerpart_w_hinge", top=False)
+    )
 
 
 def mirrored(p: Params | None = None) -> cq.Workplane:
