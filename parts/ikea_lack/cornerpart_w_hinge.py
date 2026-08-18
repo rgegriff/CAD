@@ -95,6 +95,13 @@ class Params:
     sweep_y1: float = 1.0        # donor: the pocket spans y 1..-18
     sweep_y0: float = -18.0
 
+    # DEPARTURE FROM THE DONOR, on purpose. The donor is solid below the
+    # swept cylinder — probed at x=-38.5, z=38 it is material right across
+    # y -18..1 — so its leaf stops opening once it reaches the wall. This
+    # carries the pocket down the wall so the hinge can swing further.
+    # None restores the donor's geometry exactly.
+    relief_z0: float | None = 38.0
+
 
 def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()
@@ -178,7 +185,20 @@ def build(p: Params | None = None) -> cq.Workplane:
         .rect(p.sweep_x1 - p.x0_wall, p.height + 2 - sz)
         .extrude(depth)
     )
-    body = body.cut(sweep.union(box))
+    cutter = sweep.union(box)
+
+    # extra swing clearance, below the swept cylinder
+    if p.relief_z0 is not None:
+        cutter = cutter.union(
+            cq.Workplane("XZ", origin=(0, p.sweep_y1, 0))
+            .center(
+                (p.x0_wall + p.sweep_x1) / 2,
+                (p.relief_z0 + sz) / 2,
+            )
+            .rect(p.sweep_x1 - p.x0_wall, sz - p.relief_z0)
+            .extrude(depth)
+        )
+    body = body.cut(cutter)
 
     # -- pin bore: y +3..-20, not clean through ---------------------------
     body = body.cut(

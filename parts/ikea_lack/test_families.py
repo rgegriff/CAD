@@ -213,6 +213,10 @@ def _voids():
             (4.0, 3.0, 13.0),      # O15
             (-26.0, 3.0, 12.9),    # O15
             (-22.0, 3.0, 40.0),    # the rectangular hinge recess
+            # swing relief: a deliberate departure from the donor, which is
+            # solid here. Guarded because a departure is exactly the kind of
+            # thing a later "match the donor" pass would quietly undo.
+            (-38.5, -3.25, 38.79),
         ],
     }
 
