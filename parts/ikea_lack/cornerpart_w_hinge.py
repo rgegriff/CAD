@@ -56,7 +56,11 @@ class Params:
     recess_wh: tuple[float, float] = (12.50, 12.70)   # (x, z) — the census
     #                          prints these the other way round; x is 12.50.
     recess_r: float = 2.5        # arc centre (-27, 44), tangent both walls
-    recess_y1: float = 3.80      # donor: front face of the recess
+    # Cutters must OVERSHOOT the faces they exit, or a sliver of skin
+    # survives and the hole is not a hole. The recess exits the +y face
+    # at 4.0 and the pin bore exits the -y face at -21; stopping exactly
+    # on either leaves ~0.2 mm and ~1 mm of material respectively.
+    recess_y1: float = 6.00      # overshoots the +y face at 4.0
     recess_y0: float = -18.00    # donor: it stops at the back flange
     recess_screw: tuple[float, float] = (-25.39, 42.39)  # donor, thru flange
 
@@ -64,8 +68,8 @@ class Params:
     # pocket eats its middle, so the donor's census reads it as two segments,
     # y -21..-18.1 and y 1..2.9.
     pin_at: tuple[float, float] = (-34.50, 48.00)      # donor
-    pin_y1: float = 3.0
-    pin_y0: float = -20.0
+    pin_y1: float = 3.05     # donor: blind, ~1 mm of skin left at +y
+    pin_y0: float = -23.0    # overshoots the -y face at -21
 
     # The leaf's swept volume: a cylinder about the pin unioned with a box
     # running out to the wall's outer face and up to the top. Radius read off
