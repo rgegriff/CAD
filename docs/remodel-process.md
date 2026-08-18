@@ -24,6 +24,9 @@ in `references/`.
 
 ## Stage 1 — census the facts
 
+> Measurement discipline — how to ask a mesh a question and trust the
+> answer — is in `probing-practices.md`. Read it before Stage 4.
+
     cad holes <ref.stl>              # holes + bores + slots: r/dims, depth,
                                      # BLIND/THROUGH, standards claims
     cad holes <ref.stl> --patterns   # grouped + "maybe M3 heat-set — 98%" and

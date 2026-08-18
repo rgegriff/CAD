@@ -42,7 +42,23 @@ REFERENCES = donor_refs("cornerpart_w_hinge")
 class Params:
     height: float = 53.0     # donor: shorter than the rear post
     x0_wall: float = -39.0   # outer face, for the sweep box
-    wall_top: float = 51.55  # donor: the wall flattens here, not at 53
+    # The wall's top is NOT a flat. It is the top of a cylinder lying
+    # along Y — it tracks the circumference of the hinge's swept volume.
+    # Fitted to the donor at 0.02 mm: centre (-34.00, 48.00), r=5.00, max
+    # residual 0.009 mm. Probing along y at fixed x reads it as a flat at
+    # 51.55, which is what it looks like in exactly one section and is how
+    # it got modelled as one.
+    arc_at: tuple[float, float] = (-34.00, 48.00)
+    arc_r: float = 5.00
+
+    # The swept pocket's cylinder. Close to the wall's arc but NOT the same
+    # one, and unlike the wall this is empirical rather than fitted: its
+    # boundary is the union of a cylinder and a box, so a circle fit picks up
+    # the straight part and lands at 0.79 mm residual against the wall arc's
+    # 0.009. Scanned centre x {-34.5, -34.0} against r {5.0, 5.35, 5.7, 6.0};
+    # the pin centre at 5.7 wins. Treat as measured-by-search, not derived.
+    sweep_at: tuple[float, float] = (-34.50, 48.00)
+    sweep_r: float = 5.70
 
     # This part's own bore set, (x, z, diameter). Three O15 and one O10;
     # the pedestal's fifth position is the hinge recess instead.
@@ -75,7 +91,6 @@ class Params:
     # running out to the wall's outer face and up to the top. Radius read off
     # the arc in a y=-2 slice, whose right edge runs (-32, 43) to (-29, 46.5)
     # and fits a circle centred on the pin.
-    sweep_r: float = 5.7
     sweep_x1: float = -29.5      # where the box edge stands
     sweep_y1: float = 1.0        # donor: the pocket spans y 1..-18
     sweep_y0: float = -18.0
@@ -87,11 +102,32 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     # Stopped at 53, which puts slab_top at the top and takes the tower
     # branch out of post(). Bores overridden — see the module docstring.
-    post = replace(
-        PostParams(), height_override=p.height, bores=p.bores,
-        wall_top=p.wall_top,
-    )
+    post = replace(PostParams(), height_override=p.height, bores=p.bores)
     body = build_post(post)
+
+    # -- the wall's cylindrical top ---------------------------------------
+    # Cut everything in the wall's x band that stands above the hinge
+    # cylinder. Built as (band minus cylinder) so the surface left behind IS
+    # the cylinder, rather than a flat that happens to touch it.
+    ax, az = p.arc_at
+    # The band runs out to the cylinder's APEX, not just the wall's width.
+    # The cylinder still governs the top at x -36..-34, where it climbs from
+    # 52.55 to the part's own 53 — a 3 mm band leaves that stretch square.
+    # It stops at the apex: past there the cylinder falls away again and
+    # cutting to it would eat the flat top the donor keeps.
+    band = (
+        cq.Workplane("XY")
+        .box(ax - post.x0, post.y1 - post.y0, post.height + 2 - az,
+             centered=False)
+        .translate((post.x0, post.y0, az))
+    )
+    cyl = (
+        cq.Workplane("XZ", origin=(0, post.y1, 0))
+        .center(ax, az)
+        .circle(p.arc_r)
+        .extrude(post.y1 - post.y0)
+    )
+    body = body.cut(band.cut(cyl))
 
     # -- hinge leaf recess -------------------------------------------------
     # Built as its own prism and subtracted, rather than cut from a
@@ -125,18 +161,21 @@ def build(p: Params | None = None) -> cq.Workplane:
     # about the pin axis plus the box it sweeps into as it opens. Two simple
     # cutters unioned, spanning y 1..-18 — NOT the full depth, which is why
     # the pin bore survives on both sides of it.
-    px, pz = p.pin_at
+    # The SAME cylinder the wall's top tracks — one feature seen on two
+    # faces. A separate sweep_r left a residual at this boundary while the
+    # wall matched exactly, which is the tell that they are not two things.
+    sx, sz = p.sweep_at
     depth = p.sweep_y1 - p.sweep_y0
     sweep = (
         cq.Workplane("XZ", origin=(0, p.sweep_y1, 0))
-        .center(px, pz)
+        .center(sx, sz)
         .circle(p.sweep_r)
         .extrude(depth)
     )
     box = (
         cq.Workplane("XZ", origin=(0, p.sweep_y1, 0))
-        .center((p.x0_wall + p.sweep_x1) / 2, (pz + p.height + 2) / 2)
-        .rect(p.sweep_x1 - p.x0_wall, p.height + 2 - pz)
+        .center((p.x0_wall + p.sweep_x1) / 2, (sz + p.height + 2) / 2)
+        .rect(p.sweep_x1 - p.x0_wall, p.height + 2 - sz)
         .extrude(depth)
     )
     body = body.cut(sweep.union(box))
@@ -144,7 +183,7 @@ def build(p: Params | None = None) -> cq.Workplane:
     # -- pin bore: y +3..-20, not clean through ---------------------------
     body = body.cut(
         cq.Workplane("XZ", origin=(0, p.pin_y1, 0))
-        .center(px, pz)
+        .center(*p.pin_at)
         .circle(s.pin_bore / 2)
         .extrude(p.pin_y1 - p.pin_y0)
     )
