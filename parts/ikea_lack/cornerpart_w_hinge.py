@@ -26,6 +26,7 @@ Verify:   cad diff ikea_lack.cornerpart_w_hinge
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 
 import cadquery as cq
@@ -58,7 +59,7 @@ class Params:
     # 0.009. Scanned centre x {-34.5, -34.0} against r {5.0, 5.35, 5.7, 6.0};
     # the pin centre at 5.7 wins. Treat as measured-by-search, not derived.
     sweep_at: tuple[float, float] = (-34.50, 48.00)
-    sweep_r: float = 5.70
+    sweep_r: float = 5.50
 
     # This part's own bore set, (x, z, diameter). Three O15 and one O10;
     # the pedestal's fifth position is the hinge recess instead.
@@ -100,7 +101,13 @@ class Params:
     # y -18..1 — so its leaf stops opening once it reaches the wall. This
     # carries the pocket down the wall so the hinge can swing further.
     # None restores the donor's geometry exactly.
-    relief_z0: float | None = 38.0
+    # Outboard of the cylinder the pocket floor is FLAT at 43.0, because
+    # the wall cuts the cylinder off before it climbs. Probing the floor
+    # at 0.02 mm: from x=-36.4 inboard it tracks the cylinder to within
+    # 0.02 at every point, and outboard of x=-36.8 it holds 43.0. The two
+    # meet exactly at -36.8, which is the tangent — so this is one number,
+    # not a second guessed surface.
+    box_z0: float = 43.0
 
 
 def build(p: Params | None = None) -> cq.Workplane:
@@ -185,20 +192,15 @@ def build(p: Params | None = None) -> cq.Workplane:
         .rect(p.sweep_x1 - p.x0_wall, p.height + 2 - sz)
         .extrude(depth)
     )
-    cutter = sweep.union(box)
-
-    # extra swing clearance, below the swept cylinder
-    if p.relief_z0 is not None:
-        cutter = cutter.union(
-            cq.Workplane("XZ", origin=(0, p.sweep_y1, 0))
-            .center(
-                (p.x0_wall + p.sweep_x1) / 2,
-                (p.relief_z0 + sz) / 2,
-            )
-            .rect(p.sweep_x1 - p.x0_wall, sz - p.relief_z0)
-            .extrude(depth)
-        )
-    body = body.cut(cutter)
+    # Outboard of the tangent the floor is the flat, not the cylinder.
+    tan_x = sx - math.sqrt(max(p.sweep_r ** 2 - (sz - p.box_z0) ** 2, 0.0))
+    outer = (
+        cq.Workplane("XZ", origin=(0, p.sweep_y1, 0))
+        .center((p.x0_wall + tan_x) / 2, (p.box_z0 + p.height + 2) / 2)
+        .rect(tan_x - p.x0_wall, p.height + 2 - p.box_z0)
+        .extrude(depth)
+    )
+    body = body.cut(sweep.union(box).union(outer))
 
     # -- pin bore: y +3..-20, not clean through ---------------------------
     body = body.cut(
