@@ -193,7 +193,12 @@ def test_countersink_still_fits_the_profile_width():
 
 
 def test_every_family_has_a_donor_stl_except_the_coupon():
-    missing = set(FAMILIES) - set(DONOR_STL) - {"coupon"}
+    # cornerpart_w_hinge_mirrored is ours, not the donor's: it is the ZY hand
+    # of the front corner and no donor STL corresponds to it.
+    missing = (
+        set(FAMILIES) - set(DONOR_STL)
+        - {"coupon", "cornerpart_w_hinge_mirrored"}
+    )
     assert not missing, f"families with no donor STL recorded: {sorted(missing)}"
 
 

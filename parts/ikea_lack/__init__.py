@@ -65,6 +65,9 @@ FAMILIES = {
     "acrylic_glass_holder":     (14, "panel retainer strip, 197 long",            2),
     "cornerpart_rear":          (4,  "rear corner bracket, wraps the leg",        2),
     "cornerpart_w_hinge":       (4,  "front corner bracket carrying the hinge",   2),
+    "cornerpart_w_hinge_mirrored": (
+        4, "the other front corner, mirrored across ZY", 2,
+    ),
     "top_acrylic_panel_holder": (2,  "top panel retainer strip, 205 long",        2),
     "doorstop":                 (2,  "door stop, 2 magnets each",                 3),
     "top_panel_cornerpart":     (4,  "top cover corner (front/mirror/rear)",      4),

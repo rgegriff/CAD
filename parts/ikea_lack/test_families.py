@@ -48,6 +48,7 @@ EXPECTED = {
     # laid down for printing: +90 about X, so the donor's (x, y, z)
     # becomes (x, z, y). See sections.to_print_frame.
     "cornerpart_rear": (78.0, 78.0, 42.0),
+    "cornerpart_w_hinge_mirrored": (78.0, 53.0, 42.0),
     "cornerpart_w_hinge": (78.0, 53.0, 42.0),
     "top_panel_cornerpart": (70.0, 70.0, 70.0),
 }
@@ -61,7 +62,9 @@ EXPECTED = {
 # envelope and volume checks all pass — only the bounds tell you.
 MIRRORED = {
     "acrylic_glass_cornerpart": "XY",
-    "cornerpart_w_hinge": "XY",
+    # XZ, not XY: build() is print-framed (+90 about X), which turns the
+    # donor's Z flip into a Y flip. Verified against the donor twin.
+    "cornerpart_w_hinge": "XZ",
     "hinge": "XY",
     "top_panel_cornerpart": "XZ",
 }
@@ -123,8 +126,15 @@ def test_family_is_registered(name):
 
 
 def test_donor_bbox_recorded_for_every_expected_family():
-    """EXPECTED and DONOR_BBOX must stay in step as families land."""
-    assert set(EXPECTED) <= set(DONOR_BBOX)
+    """EXPECTED and DONOR_BBOX must stay in step as families land.
+
+    Excepting families with no donor at all: cornerpart_w_hinge_mirrored is
+    ours, mirrored across ZY, and the donor ships nothing to compare it to.
+    """
+    from parts.ikea_lack.lack import DONOR_STL
+
+    assert set(EXPECTED) - set(DONOR_STL) <= {"cornerpart_w_hinge_mirrored"}
+    assert set(EXPECTED) & set(DONOR_STL) <= set(DONOR_BBOX)
 
 
 def test_slot_carriers_track_the_stock():
@@ -174,6 +184,63 @@ def test_mirror_flips_the_axis_the_donor_flips(name):
             assert (lo_b, hi_b) == pytest.approx((lo_a, hi_a), abs=1e-6), (
                 f"{name}: {axis} should be untouched by the mirror"
             )
+
+
+
+@pytest.mark.parametrize("name", sorted(MIRRORED))
+def test_mirror_matches_the_donor_twin(name):
+    """The axis table has to agree with the DONOR, not just with itself.
+
+    test_mirror_flips_the_axis_the_donor_flips only checks that mirrored()
+    does what MIRRORED says. That passed unchanged when the cornerparts were
+    laid down for printing and the correct axis silently became a different
+    one — table and code agreed with each other and both were wrong.
+
+    Compared RELATIVELY: how well mirrored() matches the donor's twin, against
+    how well build() matches the donor's base. Several of these parts have
+    diverged from the donor on purpose — the clip is 12.37 tall against 9
+    because of the magnets and sheet — so an absolute threshold would flag
+    intended changes as wrong mirrors. A correct axis agrees about as well as
+    the unmirrored part does; a wrong one is far worse.
+    """
+    import numpy as np
+    import trimesh
+
+    from cadlib.meshops import _cq_as_trimesh, _stl_as_trimesh
+    from parts.ikea_lack.lack import PRINT_FRAME, donor, donor_twin
+
+    twin = donor_twin(name)
+    if twin is None:
+        pytest.skip(f"{name}: donor ships no mirrored twin here")
+
+    def as_ref(path):
+        m = _stl_as_trimesh(path, center="xy")
+        if name in PRINT_FRAME:
+            m.apply_transform(trimesh.transformations.rotation_matrix(
+                np.radians(PRINT_FRAME[name]), (1, 0, 0)))
+            lo, hi = m.bounds
+            m.apply_translation(
+                (-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
+        return m
+
+    mod = importlib.import_module(f"parts.ikea_lack.{name}")
+    ref_base, ref_twin = as_ref(donor(name)), as_ref(twin)
+    ours_base = _cq_as_trimesh(mod.build(), 0.3)
+    ours_twin = _cq_as_trimesh(mod.mirrored(), 0.3)
+
+    lo, hi = ref_base.bounds
+    grid = np.array([
+        (x, y, z)
+        for z in np.arange(lo[2] + 0.5, hi[2], 1.5)
+        for y in np.arange(lo[1] + 0.5, hi[1], 1.5)
+        for x in np.arange(lo[0] + 0.5, hi[0], 1.5)
+    ])
+    base = (ref_base.contains(grid) == ours_base.contains(grid)).mean()
+    mirr = (ref_twin.contains(grid) == ours_twin.contains(grid)).mean()
+    assert mirr >= base - 0.05, (
+        f"{name}: mirrored() matches the donor twin {100 * mirr:.1f}% while "
+        f"build() matches its base {100 * base:.1f}% — wrong mirror plane?"
+    )
 
 
 def test_every_donor_family_is_modelled():

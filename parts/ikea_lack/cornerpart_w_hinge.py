@@ -227,8 +227,18 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 
 def mirrored(p: Params | None = None) -> cq.Workplane:
-    """The other hand. Flipped in Z, which is what the donor's twin does."""
-    return build(p).mirror("XY")
+    """The donor's own twin, IL2_cornerpart_w_hinge_mirrored_x2.
+
+    Flipped in Y, not Z. The donor's twin negates Z in the donor's frame, but
+    build() now returns the part laid down for printing (+90 about X), and
+    that rotation turns the donor's Z flip into a Y flip here. Checked against
+    the donor twin put through the same transform: mirror("XZ") agrees 98.5%,
+    mirror("XY") only 68.6%.
+
+    Distinct from `cornerpart_w_hinge_mirrored`, which is the ZY mirror — the
+    other hand across the enclosure, a different part.
+    """
+    return build(p).mirror("XZ")
 
 
 def show():

@@ -389,6 +389,21 @@ PRINT_REF_DIR = os.path.join(
 )
 
 
+def donor_twin(family: str) -> str | None:
+    """Path to the donor's mirrored twin STL, if it ships one."""
+    try:
+        name = DONOR_STL[family]
+    except KeyError:
+        return None
+    for tail in ("_x2.stl", "_x1.stl", "_x4.stl"):
+        if name.endswith(tail):
+            cand = os.path.join(
+                DONOR_DIR, name[: -len(tail)] + "_mirrored" + tail
+            )
+            return cand if os.path.isfile(cand) else None
+    return None
+
+
 def print_refs(family: str) -> list[str]:
     """REFERENCES for a print-framed family: the donor put through the same
     rotation, so `cad diff` still compares like with like.
