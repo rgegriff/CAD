@@ -116,8 +116,14 @@ class Params:
     through_bore: tuple[float, float] = (-11.0, 28.0)
 
     # cornerpart_w_hinge is this pedestal stopped short, where the diagonal
-    # symmetry no longer holds (78 in x, 53 in z). Only it sets this.
+    # symmetry no longer holds (78 in x, 53 in z). Only it sets these.
     height_override: float | None = None
+    # Where the outer wall's front ramp stops climbing and goes flat. On the
+    # pedestal that is the top of the part; on cornerpart_w_hinge the wall
+    # tops out at 51.55 while the slab beside it carries on to 53, so the
+    # two are not the same number and clipping the wall to `height` made it
+    # 1.4 mm too tall over the whole flat.
+    wall_top: float | None = None
 
     # ---- derived from the mirror; do not set these by hand --------------
     @property
@@ -275,19 +281,20 @@ def _outer_wall(p: Params) -> cq.Workplane:
     # Clipped to this part's height: cornerpart_w_hinge is the same wall
     # stopped at 53, and an unclipped profile would carry it to 78 and blow
     # the envelope.
+    top = p.wall_top if p.wall_top is not None else p.height
     pts = [(p.y0, 0.0), (p.y1, 0.0)]
     prev = (p.y1, 0.0)
     for y, z in p.wall_profile:
-        if z < p.height:
+        if z < top:
             pts.append((y, z))
             prev = (y, z)
             continue
-        t = (p.height - prev[1]) / (z - prev[1])
-        pts.append((prev[0] + t * (y - prev[0]), p.height))
+        t = (top - prev[1]) / (z - prev[1])
+        pts.append((prev[0] + t * (y - prev[0]), top))
         break
     else:
-        pts.append((prev[0], p.height))
-    pts.append((p.y0, p.height))
+        pts.append((prev[0], top))
+    pts.append((p.y0, top))
 
     return (
         cq.Workplane("YZ", origin=(p.x0, 0, 0))
@@ -343,6 +350,16 @@ def post(p: Params | None = None) -> cq.Workplane:
     # the step — it is what closes the back of that slot.
     body = body.union(_flange(p, p.x0, p.x1, p.base_h, p.back_wall_z, +1))
     body = body.union(_outer_wall(p))
+    # The wall's cap applies to its whole column, not just the wall solid:
+    # the slab occupies the same x band and would otherwise carry on to the
+    # part's full height there. The donor tops the entire x0..x0+wall strip
+    # at wall_top.
+    if p.wall_top is not None and p.wall_top < p.height:
+        body = body.cut(
+            cq.Workplane("XY")
+            .box(p.wall, p.y1 - p.y0, p.height - p.wall_top + 1, centered=False)
+            .translate((p.x0, p.y0, p.wall_top))
+        )
 
     # -- driver-clearance bores through Y --------------------------------
     # Cut BEFORE the tower branch. They used to sit after it, so the early

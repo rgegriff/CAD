@@ -42,6 +42,7 @@ REFERENCES = donor_refs("cornerpart_w_hinge")
 class Params:
     height: float = 53.0     # donor: shorter than the rear post
     x0_wall: float = -39.0   # outer face, for the sweep box
+    wall_top: float = 51.55  # donor: the wall flattens here, not at 53
 
     # This part's own bore set, (x, z, diameter). Three O15 and one O10;
     # the pedestal's fifth position is the hinge recess instead.
@@ -82,7 +83,10 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     # Stopped at 53, which puts slab_top at the top and takes the tower
     # branch out of post(). Bores overridden — see the module docstring.
-    post = replace(PostParams(), height_override=p.height, bores=p.bores)
+    post = replace(
+        PostParams(), height_override=p.height, bores=p.bores,
+        wall_top=p.wall_top,
+    )
     body = build_post(post)
 
     # -- hinge leaf recess -------------------------------------------------
