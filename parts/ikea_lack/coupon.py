@@ -19,6 +19,7 @@ Preview:  cad show ikea_lack.coupon
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import tan, radians
 
 import cadquery as cq
 
@@ -54,6 +55,7 @@ class Params:
     finger: float = SPEC.prof.finger         # 2.7, lip either side of the slot
     slot_depth: float = SPEC.fit.panel_slot_d  # 5.0, how far the sheet goes in
     flare: float = SPEC.fit.panel_flare      # 0.60, mouth lead-in
+    flare_ang_deg: float = 15  # 15 degree flare angle
     seg_len: float = 30.0        # length of each test segment
 
     # Profile height is DERIVED, not fixed at the donor's 20.0 — your stock
@@ -109,13 +111,41 @@ class Params:
 # Sanity check when you're done: SPEC.panel_slot should equal
 # panel_t + Fits.panel_clr, and the middle segment should measure that.
 
+def panel_slot(p: Params, clr: float):
+    w = p.finger*2 + clr + p.panel_t
+    z = p.slot_depth + p.back_wall
+
+    half_flare = p.flare/2
+    slot_flare_run = (half_flare/2) / tan(radians(15))
+
+    slot_pts = [
+        (0,0), (p.panel_t + clr, 0),  # slot_floor
+        (p.panel_t + clr, p.slot_depth - slot_flare_run),  # Parallel wall up
+        (p.panel_t + clr + half_flare, p.slot_depth),  # flare out ot the mouth
+        (0 - half_flare, p.slot_depth),  # across the mouth
+        (0, p.slot_depth - slot_flare_run),  # flare back in
+    ]
+
+    slot = (
+        cq.Workplane("XZ")
+        .polyline(slot_pts).close()
+    )
+    return (
+        cq.Workplane("XY")
+        .add(slot.extrude(30))
+    )
+
 
 def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()
-    raise NotImplementedError(
-        "coupon geometry is yours to model — see the construction notes above"
+
+    # Eventually make the plate width/height dyamic
+    plate = (
+        cq.Workplane("XY")
+        .box(40, 40, p.plate_t)
     )
 
+    return panel_slot(p, 0.30)
 
 def show():
     from cadlib.preview import show_object
