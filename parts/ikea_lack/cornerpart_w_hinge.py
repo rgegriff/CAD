@@ -90,14 +90,24 @@ def build(p: Params | None = None) -> cq.Workplane:
     # runs toward the flange, which is the direction wanted, and building
     # the cutter explicitly makes that legible instead of depending on which
     # way cutBlind happens to go.
+    # ONE corner is rounded, not four. Walking the donor at 0.5 mm, the
+    # recess's left edge steps -29.5, -29, -28.5, -28, -27 as z rises to
+    # 46.5, while the right edge holds -17.5 dead straight over the whole
+    # span and the bottom cuts off abruptly. Filleting all four rounds three
+    # corners the donor leaves square, which is material added in the one
+    # place the diff still flagged.
     w, h = p.recess_wh
+    r = p.recess_r
     recess = (
         cq.Workplane("XZ", origin=(0, p.recess_y1, 0))
         .center(*p.recess_at)
-        .rect(w, h)
+        .moveTo(-w / 2, -h / 2)
+        .lineTo(w / 2, -h / 2)
+        .lineTo(w / 2, h / 2)
+        .lineTo(-w / 2 + r, h / 2)
+        .radiusArc((-w / 2, h / 2 - r), r)
+        .close()
         .extrude(p.recess_y1 - p.recess_y0)
-        .edges("|Y")
-        .fillet(p.recess_r)
     )
     body = body.cut(recess)
 
