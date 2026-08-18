@@ -1,20 +1,27 @@
 """cornerpart_w_hinge — front corner bracket carrying a hinge, x4 (2 + 2 mirrored).
 
-The same corner post as `cornerpart_rear`, stopped shorter to clear the
-door, with a socket for a `hinge` knuckle and a bore for the cut-down M4
-rod it pivots on.
+The same pedestal as `cornerpart_rear`, stopped at 53 with no tower, plus
+the hinge interface. Everything structural — base plate, slab, flange,
+outer wall, corner breaks, screws — comes from `cornerpart_rear.post()`, so
+the two cannot drift apart.
 
-Donor: IL2_cornerpart_w_hinge_x2.stl, 78 x 42 x 53. Ø10.00 knuckle socket
-24.9 deep, Ø4.00 pin hole, plus Ø15 driver-access bores. That Ø4.00 on a
-4 mm rod is nominal again — the pin bore here is `SPEC.pin_bore`, and the
-knuckle socket clears the hinge's own 9 mm end by `pin_clr` a side.
+What it does NOT share is the bore set. The pedestal has five O15; this has
+three, plus one O10 at the centre, plus a rectangular recess where the
+pedestal's fifth bore would be. Measured, not assumed: scanning the donor
+at y=2 the recess holds a constant 12 mm width from z=36 to z=46, and a
+circle would taper over that span.
 
-Mirrored halves come from `mirrored()`, not a second model.
+The hinge interface is two features, 13 mm apart, which is exactly the
+distance from a `hinge` leaf's centre to its knuckle:
 
-Clean-room, like `cornerpart_rear`, and the same caveat applies: fit it to
-a real leg and a printed hinge before committing to four.
+    leaf recess   12.70 x 12.50 at (-23.64, 40.54), blind y 3.80 -> -18.00
+    pin bore      O4.00 at (-34.50, 48.00), through Y
+
+That O4.00 on a 4 mm rod is nominal again, so the bore here is
+`SPEC.pin_bore` — the one fit the donor got right, kept deliberately.
 
 Preview:  cad show ikea_lack.cornerpart_w_hinge
+Verify:   cad diff ikea_lack.cornerpart_w_hinge
 """
 
 from __future__ import annotations
@@ -28,61 +35,116 @@ from .cornerpart_rear import post as build_post
 from .lack import SPEC, donor_refs
 from .sections import in_donor_frame
 
-
-# Donor STL this family replaces. polyview and `cad views` draw it in
-# translucent gold over the model, so a clean-room part can be checked
-# against the original by eye.
 REFERENCES = donor_refs("cornerpart_w_hinge")
+
 
 @dataclass
 class Params:
     height: float = 53.0     # donor: shorter than the rear post
-    knuckle_d: float = 9.0   # the hinge leaf's rounded end
-    knuckle_depth: float = 24.9   # donor
-    knuckle_at: tuple[float, float] = (11.0, 28.0)   # donor, in-post
-    access_d: float = 15.0   # driver clearance, donor
-    access_at: tuple[float, float] = (33.0, 40.0)
+    x0_wall: float = -39.0   # outer face, for the sweep box
+
+    # This part's own bore set, (x, z, diameter). Three O15 and one O10;
+    # the pedestal's fifth position is the hinge recess instead.
+    bores: tuple[tuple[float, float, float], ...] = (
+        (-25.39, 13.61, 15.0), (3.39, 13.61, 15.0), (3.39, 42.39, 15.0),
+        (-11.0, 28.0, 10.0),
+    )
+
+    # hinge leaf recess — rectangular, not a bore
+    recess_at: tuple[float, float] = (-23.64, 40.54)   # donor
+    recess_wh: tuple[float, float] = (12.70, 12.50)    # donor
+    recess_r: float = 2.26      # donor: censused corner radius
+    recess_y1: float = 3.80      # donor: front face of the recess
+    recess_y0: float = -18.00    # donor: it stops at the back flange
+    recess_screw: tuple[float, float] = (-25.39, 42.39)  # donor, thru flange
+
+    # Hinge pivot. The bore runs y +3..-20, NOT clean through: the swept
+    # pocket eats its middle, so the donor's census reads it as two segments,
+    # y -21..-18.1 and y 1..2.9.
+    pin_at: tuple[float, float] = (-34.50, 48.00)      # donor
+    pin_y1: float = 3.0
+    pin_y0: float = -20.0
+
+    # The leaf's swept volume: a cylinder about the pin unioned with a box
+    # running out to the wall's outer face and up to the top. Radius read off
+    # the arc in a y=-2 slice, whose right edge runs (-32, 43) to (-29, 46.5)
+    # and fits a circle centred on the pin.
+    sweep_r: float = 5.7
+    sweep_x1: float = -29.5      # where the box edge stands
+    sweep_y1: float = 1.0        # donor: the pocket spans y 1..-18
+    sweep_y0: float = -18.0
 
 
 def build(p: Params | None = None) -> cq.Workplane:
     p = p or Params()
     s = SPEC
 
-    # Same pedestal, stopped at 53 with no tower: slab_top == height takes
-    # the tower branch out of post().
     # Stopped at 53, which puts slab_top at the top and takes the tower
-    # branch out of post().
-    post = replace(PostParams(), height_override=p.height)
+    # branch out of post(). Bores overridden — see the module docstring.
+    post = replace(PostParams(), height_override=p.height, bores=p.bores)
     body = build_post(post)
 
-    # socket for the hinge knuckle, opening on the front face
-    x, z = p.knuckle_at
-    body = (
-        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.slab_y1, 0)))
-        .pushPoints([(x, z)])
-        .circle((p.knuckle_d + 2 * s.fit.pin_clr) / 2)
-        .cutBlind(-p.knuckle_depth)
+    # -- hinge leaf recess -------------------------------------------------
+    # Built as its own prism and subtracted, rather than cut from a
+    # workplane: an "XZ" plane's normal is -Y, so extruding from recess_y1
+    # runs toward the flange, which is the direction wanted, and building
+    # the cutter explicitly makes that legible instead of depending on which
+    # way cutBlind happens to go.
+    w, h = p.recess_wh
+    recess = (
+        cq.Workplane("XZ", origin=(0, p.recess_y1, 0))
+        .center(*p.recess_at)
+        .rect(w, h)
+        .extrude(p.recess_y1 - p.recess_y0)
+        .edges("|Y")
+        .fillet(p.recess_r)
     )
-    # and the pin bore through it
-    body = (
-        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.slab_y1, 0)))
-        .pushPoints([(x, z)])
+    body = body.cut(recess)
+
+    # -- swept hinge pocket -----------------------------------------------
+    # The leaf rotates about the pin, so what has to be cleared is a cylinder
+    # about the pin axis plus the box it sweeps into as it opens. Two simple
+    # cutters unioned, spanning y 1..-18 — NOT the full depth, which is why
+    # the pin bore survives on both sides of it.
+    px, pz = p.pin_at
+    depth = p.sweep_y1 - p.sweep_y0
+    sweep = (
+        cq.Workplane("XZ", origin=(0, p.sweep_y1, 0))
+        .center(px, pz)
+        .circle(p.sweep_r)
+        .extrude(depth)
+    )
+    box = (
+        cq.Workplane("XZ", origin=(0, p.sweep_y1, 0))
+        .center((p.x0_wall + p.sweep_x1) / 2, (pz + p.height + 2) / 2)
+        .rect(p.sweep_x1 - p.x0_wall, p.height + 2 - pz)
+        .extrude(depth)
+    )
+    body = body.cut(sweep.union(box))
+
+    # -- pin bore: y +3..-20, not clean through ---------------------------
+    body = body.cut(
+        cq.Workplane("XZ", origin=(0, p.pin_y1, 0))
+        .center(px, pz)
         .circle(s.pin_bore / 2)
-        .cutThruAll()
+        .extrude(p.pin_y1 - p.pin_y0)
     )
-    # driver access to the leg screw behind the leaf
-    ax, az = p.access_at
+
+    # -- screw at the bottom of the recess, through the flange ------------
+    rx, rz = p.recess_screw
     body = (
-        body.copyWorkplane(cq.Workplane("XZ", origin=(0, post.slab_y1, 0)))
-        .pushPoints([(ax, az)])
-        .circle(p.access_d / 2)
-        .cutBlind(-post.wall)
+        body.copyWorkplane(
+            cq.Workplane("ZX", origin=(0, post.back_wall_y1, 0))
+        )
+        .pushPoints([(rz, rx)])
+        .circle(s.screw_hole / 2)
+        .cutBlind(-(post.back_wall_y1 - post.y0))
     )
     return in_donor_frame(body, "cornerpart_w_hinge", top=False)
 
 
 def mirrored(p: Params | None = None) -> cq.Workplane:
-    """The other hand. Two prints from one model, per the donor's x2 + x2."""
+    """The other hand. Flipped in Z, which is what the donor's twin does."""
     return build(p).mirror("XY")
 
 

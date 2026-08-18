@@ -187,10 +187,13 @@ class Params:
         return tuple((y, x + self.mir) for x, y in self.edge_profile)
 
     # O15 lightening bores through Y, at (x, z)
-    bore_d: float = 15.0
-    bores: tuple[tuple[float, float], ...] = (
-        (-25.39, 13.61), (-25.39, 42.39), (3.39, 13.61), (3.39, 42.39),
-        (-11.0, 28.0),
+    # (x, z, diameter). Per-bore, because cornerpart_w_hinge does not share
+    # this set: it has three O15, one O10 at the centre, and a rectangular
+    # hinge recess where the pedestal has its fifth bore.
+    bores: tuple[tuple[float, float, float], ...] = (
+        (-25.39, 13.61, 15.0), (-25.39, 42.39, 15.0),
+        (3.39, 13.61, 15.0), (3.39, 42.39, 15.0),
+        (-11.0, 28.0, 15.0),
     )
 
     # screws, as measured
@@ -341,6 +344,30 @@ def post(p: Params | None = None) -> cq.Workplane:
     body = body.union(_flange(p, p.x0, p.x1, p.base_h, p.back_wall_z, +1))
     body = body.union(_outer_wall(p))
 
+    # -- driver-clearance bores through Y --------------------------------
+    # Cut BEFORE the tower branch. They used to sit after it, so the early
+    # return for a towerless post skipped them entirely and
+    # cornerpart_w_hinge came out with no large bores at all — a silent
+    # miss that validity, envelope and volume checks all sailed past.
+    #
+    # Start the cutter ON the slab's front face and extrude INTO the part.
+    # An "XZ" workplane's normal is -Y, so a positive extrude runs -Y: from
+    # y=slab_y1 down to y=back_wall_y1, leaving the flange. Built at the
+    # origin instead it lands at y -40..-18 — outside the slab entirely,
+    # removing the flange and leaving the discs of slab uncut.
+    # The centre one carries on through the flange; the rest stop at it.
+    cutters = [
+        cq.Workplane("XZ", origin=(0, p.slab_y1, 0))
+        .center(x, z)
+        .circle(d / 2)
+        .extrude(
+            p.slab_y1 - (p.y0 if (x, z) == p.through_bore else p.back_wall_y1)
+        )
+        .val()
+        for x, z, d in p.bores
+    ]
+    body = body.cut(cq.Compound.makeCompound(cutters))
+
     # -- tower: outer wall, slot, inner fin, on a back flange ------------
     # Only when there is height left for one. `cornerpart_w_hinge` is the
     # same pedestal stopped at 53 with no tower at all, so it sets
@@ -358,26 +385,13 @@ def post(p: Params | None = None) -> cq.Workplane:
         .translate((p.x0 + p.wall + slot, p.y0, p.fin_z0))
     )
     body = body.union(flange).union(fin)
+    # Tower only. cornerpart_w_hinge does NOT share this: its top carries a
+    # different profile entirely — a 45 deg front chamfer, a flat, and a
+    # notch for the hinge leaf to sweep through. Applying this to it made
+    # the volume look better (+2.3% to +0.3%) while the shape got worse,
+    # which is the whole argument against trusting volume.
     body = body.cut(_top_cut(p))
 
-    # -- lightening bores through Y --------------------------------------
-    # Start the cutter ON the slab's front face and extrude INTO the part.
-    # An "XZ" workplane's normal is -Y, so a positive extrude runs -Y: from
-    # y=slab_y1 down to y=back_wall_y1, leaving the flange. Built at the
-    # origin instead it lands at y -40..-18 — outside the slab entirely,
-    # removing the flange and leaving five O15 discs of slab uncut.
-    # The centre one carries on through the flange; the rest stop at it.
-    cutters = [
-        cq.Workplane("XZ", origin=(0, p.slab_y1, 0))
-        .center(x, z)
-        .circle(p.bore_d / 2)
-        .extrude(
-            p.slab_y1 - (p.y0 if (x, z) == p.through_bore else p.back_wall_y1)
-        )
-        .val()
-        for x, z in p.bores
-    ]
-    body = body.cut(cq.Compound.makeCompound(cutters))
     return _drill(p, body, s)
 
 
@@ -408,7 +422,7 @@ def _drill(p: Params, body: cq.Workplane, s) -> cq.Workplane:
         [(p.wall_screw[1], p.wall_screw[0])], s,
     )
     # plain screw holes at the bottom of each driver-clearance bore
-    seats = [b for b in p.bores if b != p.through_bore]
+    seats = [(x, z) for x, z, _d in p.bores if (x, z) != p.through_bore]
     if seats:
         body = (
             body.copyWorkplane(cq.Workplane("ZX", origin=(0, p.back_wall_y1, 0)))

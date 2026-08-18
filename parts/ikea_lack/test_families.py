@@ -205,7 +205,44 @@ def _voids():
         ],
         # the one O15 bore that pierces the back flange
         "cornerpart_rear": [(-11.0, -19.5, 28.0)],
+        # George read these five off the viewer against the donor; sampled
+        # just inside the slab face at y=3 rather than on it at y=4
+        "cornerpart_w_hinge": [
+            (3.6, 3.0, 42.2),      # O15
+            (-10.0, 3.0, 26.0),    # O10, the centre one
+            (4.0, 3.0, 13.0),      # O15
+            (-26.0, 3.0, 12.9),    # O15
+            (-22.0, 3.0, 40.0),    # the rectangular hinge recess
+        ],
     }
+
+
+# family -> points that must be SOLID. The mirror of the void guard: a
+# feature invented where the donor has none is just as wrong as a missing
+# one, and nothing else in this file would notice.
+def _solids():
+    return {
+        # a knuckle socket used to be modelled here. The donor has no such
+        # feature — its hinge interface is the recess at (-23.64, 40.54) and
+        # a pin bore at (-34.50, 48.00), 13 mm apart, which is the distance
+        # from a hinge leaf's centre to its knuckle.
+        "cornerpart_w_hinge": [(8.7, 3.0, 27.8)],
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_solids()))
+def test_family_has_no_invented_holes(name):
+    import trimesh
+
+    from cadlib.meshops import _cq_as_trimesh
+
+    mod = importlib.import_module(f"parts.ikea_lack.{name}")
+    mesh: trimesh.Trimesh = _cq_as_trimesh(mod.build(), 0.1)
+    pts = _solids()[name]
+    for pt, solid in zip(pts, mesh.contains(pts)):
+        assert solid, (
+            f"{name}: {pt} should be solid — the donor has no feature there"
+        )
 
 
 @pytest.mark.parametrize("name", sorted(_voids()))
