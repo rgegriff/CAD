@@ -51,9 +51,10 @@ class Params:
     )
 
     # hinge leaf recess — rectangular, not a bore
-    recess_at: tuple[float, float] = (-23.64, 40.54)   # donor
-    recess_wh: tuple[float, float] = (12.70, 12.50)    # donor
-    recess_r: float = 2.26      # donor: censused corner radius
+    recess_at: tuple[float, float] = (-23.60, 40.55)  # measured to 0.05
+    recess_wh: tuple[float, float] = (12.50, 12.70)   # (x, z) — the census
+    #                          prints these the other way round; x is 12.50.
+    recess_r: float = 2.5        # arc centre (-27, 44), tangent both walls
     recess_y1: float = 3.80      # donor: front face of the recess
     recess_y0: float = -18.00    # donor: it stops at the back flange
     recess_screw: tuple[float, float] = (-25.39, 42.39)  # donor, thru flange
@@ -105,7 +106,7 @@ def build(p: Params | None = None) -> cq.Workplane:
         .lineTo(w / 2, -h / 2)
         .lineTo(w / 2, h / 2)
         .lineTo(-w / 2 + r, h / 2)
-        .radiusArc((-w / 2, h / 2 - r), r)
+        .radiusArc((-w / 2, h / 2 - r), -r)
         .close()
         .extrude(p.recess_y1 - p.recess_y0)
     )
