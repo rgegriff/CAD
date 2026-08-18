@@ -11,13 +11,17 @@ One model, two hands — the geometry lives next door and only the mirror is
 here. Inherits the print orientation, so it also arrives resting on its
 flange with zmin=0.
 
-NOT the same thing as `cornerpart_w_hinge.mirrored()`. That reproduces the
-donor's own twin STL, which is a Y flip in this frame; this is an X flip.
-Measured against the donor twin they agree only 61.9% against that one's
-98.5%, so they are genuinely different hands rather than two names for one.
+REFERENCES points at IL2_cornerpart_w_hinge_mirrored_x2, per George. Read
+the diff with care: measurement says that STL is the Y-flip hand, not this
+X-flip one. Two independent checks agree —
 
-No REFERENCES: the donor ships no ZY-mirrored variant to compare against, and
-pointing this at the wrong twin would make `cad diff` lie confidently.
+    grid agreement vs that STL   XZ 98.6%   ZY 60.5%
+    pin bore side                XZ matches, ZY is X-reversed
+
+so this part will diff badly against it. Either the reference belongs to
+`cornerpart_w_hinge.mirrored()` and this hand has no donor equivalent, or
+this part wants to be the XZ mirror — one word, on the `mirror()` call
+below.
 
 Preview:  cad show ikea_lack.cornerpart_w_hinge_mirrored
 """
@@ -28,6 +32,9 @@ import cadquery as cq
 
 from .cornerpart_w_hinge import Params
 from .cornerpart_w_hinge import build as _build
+from .lack import print_refs
+
+REFERENCES = print_refs("cornerpart_w_hinge_twin")
 
 __all__ = ["Params", "build", "show"]
 

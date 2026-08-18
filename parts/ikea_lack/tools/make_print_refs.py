@@ -19,7 +19,9 @@ import numpy as np
 import trimesh
 
 from cadlib.meshops import _stl_as_trimesh
-from parts.ikea_lack.lack import DONOR_Z, PRINT_REF_DIR, PRINT_FRAME, donor
+from parts.ikea_lack.lack import (
+    DONOR_Z, PRINT_FRAME, PRINT_REF_DIR, donor, donor_twin,
+)
 
 
 def rotate_x(mesh: trimesh.Trimesh, deg: float) -> trimesh.Trimesh:
@@ -32,9 +34,17 @@ def rotate_x(mesh: trimesh.Trimesh, deg: float) -> trimesh.Trimesh:
 def main() -> None:
     out = pathlib.Path(PRINT_REF_DIR)
     out.mkdir(parents=True, exist_ok=True)
+    jobs = []
     for family, spin in PRINT_FRAME.items():
-        src = donor(family)
-        if not pathlib.Path(src).is_file():
+        jobs.append((family, donor(family), spin))
+        twin = donor_twin(family)
+        if twin:
+            # the mirrored twin lays down with the SAME rotation: measured,
+            # not assumed — laying it -90 instead matches nothing
+            jobs.append((f"{family}_twin", twin, spin))
+
+    for family, src, spin in jobs:
+        if not src or not pathlib.Path(src).is_file():
             print(f"  skip {family}: donor STL not on this machine")
             continue
         # same pipeline the part goes through: xy-centred at the donor's own
