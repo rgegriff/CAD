@@ -56,14 +56,17 @@ LAYOUT_GAP = 20.0
 # The rest is faithful re-modelling and can wait.
 FAMILIES = {
     # acrylic_glass_cornerpart doubles as the fit coupon: small, quick, and
-    # it carries both fits that matter — panel slot and magnet pocket.
-    "coupon":                   (1,  "fit calibration — settles every clearance", 1),
+    # it carries both fits that matter — panel slot and magnet pocket — so
+    # it is phase 1. Print it first and every clearance is settled.
+    "acrylic_glass_cornerpart": (2,  "door corner clip + FIT COUPON, 1 magnet",   1),
+    "acrylic_glass_cornerpart_mirrored": (
+        2, "the other door's hand of the clip", 1,
+    ),
     "acrylic_glass_holder":     (14, "panel retainer strip, 197 long",            2),
     "cornerpart_rear":          (4,  "rear corner bracket, wraps the leg",        2),
     "cornerpart_w_hinge":       (4,  "front corner bracket carrying the hinge",   2),
     "top_acrylic_panel_holder": (2,  "top panel retainer strip, 205 long",        2),
     "doorstop":                 (2,  "door stop, 2 magnets each",                 3),
-    "acrylic_glass_cornerpart": (4,  "door corner, 1 magnet each",                3),
     "top_panel_cornerpart":     (4,  "top cover corner (front/mirror/rear)",      4),
     "top_panel_holder":         (4,  "top cover panel retainer",                  4),
     "hinge":                    (4,  "door hinge leaf, M4 rod pivot",             5),

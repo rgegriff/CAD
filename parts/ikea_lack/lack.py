@@ -300,6 +300,7 @@ DONOR_FITS = {
 # re-model: same envelope, or a deliberate reason why not.
 DONOR_BBOX = {
     "acrylic_glass_cornerpart": (25.0, 25.0, 9.0),
+    "acrylic_glass_cornerpart_mirrored": (25.0, 25.0, 9.0),
     "acrylic_glass_holder": (197.0, 8.0, 20.0),
     "connector_base_tabletop": (53.0, 20.0, 53.0),
     "cornerpart_rear": (78.0, 42.0, 78.0),
@@ -317,6 +318,9 @@ DONOR_BBOX = {
 # family -> donor STL filename (mirrors omitted; we generate those)
 DONOR_STL = {
     "acrylic_glass_cornerpart": "IL2_acrylic_glass_cornerpart_x2.stl",
+    "acrylic_glass_cornerpart_mirrored": (
+        "IL2_acrylic_glass_cornerpart_mirrored_x2.stl"
+    ),
     "acrylic_glass_holder": "IL2_acrylic_glass_holder_x14.stl",
     "connector_base_tabletop": "IL2_connector_base_tabletop_x4.stl",
     "cornerpart_rear": "IL2_cornerpart_rear_x4.stl",
@@ -352,6 +356,7 @@ def donor(family: str) -> str:
 # stand UP from it; there is no convention to guess, only to record.
 DONOR_Z = {
     "acrylic_glass_cornerpart": (0.00, 9.00),
+    "acrylic_glass_cornerpart_mirrored": (-9.00, 0.00),
     "acrylic_glass_holder": (-20.00, 0.00),
     "connector_base_tabletop": (0.00, 53.00),
     "cornerpart_rear": (0.00, 78.00),

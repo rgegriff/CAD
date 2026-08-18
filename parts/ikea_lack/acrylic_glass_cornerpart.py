@@ -9,11 +9,15 @@ printing one tells you whether the sheet slides in and whether the magnet
 seats, without a separate calibration print. Adjust `Fits.panel_clr` and
 `Fits.magnet_clr` against it and every other family inherits the result.
 
-It prints rotated 90 deg about Y. Flat, the panel gap has to be bridged and
-the bridge underside IS the face that clamps the sheet; rotated, both jaws
-are vertical walls and nothing is bridged. That rotation lays the magnet
-bore on its side, which is why the pocket is teardropped — see
-`sections.magnet_pockets`.
+It prints on its side, on the -Y face. Flat, the panel gap has to be bridged
+and the bridge underside IS the face that clamps the sheet; on its side both
+jaws are vertical walls and nothing is bridged. -Y rather than -X because -Y
+is the 2.00 rim and -X is the 0.60 one, which is no kind of base.
+
+That lays the magnet bore horizontal, so the pocket is teardropped: point up
+toward +Y, fat end down toward the bed. A round bore that way up has nothing
+holding its apex and droops enough to swallow the whole fit — see
+`sections.magnet_pockets` for the arithmetic.
 
 Donor: IL2_acrylic_glass_cornerpart_x2.stl, 25 x 25 x 9. Deck levels tell
 the construction: solid 0..3, a 3.00 mm gap 3..6, solid 6..9, with a Ø10.50
@@ -78,7 +82,14 @@ class Params:
     magnet_at: tuple[float, float] = (3.1, -5.5)   # donor
     magnet_roof: float = 0.75   # donor: material left above the pocket
     corner_r: float = 1.0    # donor breaks the -X-Y corner
-    teardrop: bool = True    # 45 deg roof on the bore; see the docstring
+    # Angle, in the pocket workplane's local frame, of whichever direction
+    # ends up UP on the bed. None for a plain round bore.
+    #
+    # 0 = +local x = +global Y, because the part is laid on its -Y face: that
+    # is the 2.00 rim, and the only other candidate is the 0.60 rim on -X,
+    # which is no kind of base. So the teardrop's point rises toward +Y and
+    # its fat end sits on the face that is actually on the bed.
+    teardrop_deg: float | None = 0.0
 
     @property
     def plate(self) -> float:
@@ -127,14 +138,15 @@ def build(p: Params | None = None) -> cq.Workplane:
     # straight into the gap, which is empty, removing nothing at all and
     # leaving a valid part with no magnet pocket. Note "YX" swaps the local
     # axes, so the point is (y, x).
-    # Teardropped because this prints rotated 90 deg about Y — which puts the
-    # bore horizontal. On a "YX" plane local +y is global +X, and after that
-    # rotation global -X is up on the bed, so "up" here is local -y: 270 deg.
+    # Teardropped because the part prints on its side, which lays this bore
+    # horizontal. The point has to rise toward whatever is up on the bed and
+    # the fat end has to sit toward the bed — that is the whole reason for a
+    # teardrop rather than a circle. See Params.teardrop_deg.
     body = magnet_pockets(
         body.copyWorkplane(cq.Workplane("YX", origin=(0, 0, p.plate + slot))),
         [(p.magnet_at[1], p.magnet_at[0])],
         s,
-        teardrop=270.0 if p.teardrop else None,
+        teardrop=p.teardrop_deg,
     )
     return in_donor_frame(body, "acrylic_glass_cornerpart", top=False)
 

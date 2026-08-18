@@ -42,6 +42,9 @@ EXPECTED = {
     "acrylic_glass_cornerpart": (
         25.0, 25.0, 2 * _clip_jaw() + SPEC.panel_slot,
     ),
+    "acrylic_glass_cornerpart_mirrored": (
+        25.0, 25.0, 2 * _clip_jaw() + SPEC.panel_slot,
+    ),
     "cornerpart_rear": (78.0, 42.0, 78.0),
     "cornerpart_w_hinge": (78.0, 42.0, 53.0),
     "top_panel_cornerpart": (70.0, 70.0, 70.0),

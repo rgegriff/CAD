@@ -77,7 +77,7 @@ def test_discovery_does_not_import(tmp_path, monkeypatch):
 def test_real_parts_still_discovered():
     """The repo's own parts must survive the nested-discovery change."""
     found = registry.discover_parts()
-    assert "ikea_lack.coupon" in found
+    assert "ikea_lack.acrylic_glass_cornerpart" in found
     # ikea_lack itself is a part too — its build() lays out the whole system
     assert "ikea_lack" in found
     assert "ikea_lack.lack" not in found, "the facts module is not a part"
