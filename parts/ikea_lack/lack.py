@@ -389,6 +389,18 @@ PRINT_REF_DIR = os.path.join(
 )
 
 
+# Extra spin about Z applied to a family's mirrored twin when laying it down.
+#
+# A mirror composed with a 180 degree Z rotation is another mirror:
+# Rz180 . mirror(XZ) == mirror(ZY). So the donor's twin and our ZY hand are
+# the SAME physical part in different orientations, and the reference only
+# lines up once it is spun. Without this it reads as a different hand
+# entirely — 60.5% agreement against 98.4% with it.
+TWIN_SPIN_Z = {
+    "cornerpart_w_hinge": 180.0,
+}
+
+
 def donor_twin(family: str) -> str | None:
     """Path to the donor's mirrored twin STL, if it ships one."""
     try:

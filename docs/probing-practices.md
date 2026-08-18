@@ -196,6 +196,29 @@ Consequences: sample *just inside* a face rather than on it (y=3.0, not
 y=4.0), and do not quote small counts as exact. I reported "0 points break
 the mirror" as a hard figure; it was noise around zero.
 
+## 13. Disagreement is misalignment until you have ruled misalignment out
+
+Two orientations of one part look like two different parts to any comparison
+that does not search over rigid motions. Rule out pose before concluding
+shape.
+
+Our ZY-mirrored cornerpart agreed only 60.5% with the donor's mirrored twin,
+and a second, independent check — which side the pin bore sat on — agreed
+that they were reversed. Both were right about what they measured and both
+conclusions were wrong: the two are the same physical part, because a mirror
+composed with a half turn is another mirror.
+
+    Rz180 . mirror("XZ")  ==  mirror("ZY")
+
+Spin the reference 180 about Z and agreement goes to 98.4%. `cad diff` went
+from ADDED 34068 to 850.8.
+
+Note that adding a second independent probe did not save me here — it
+confirmed the same misreading from a different angle, because both probes
+assumed the pose. Independence in the *measurement* is not independence in
+the *assumption*. When two parts differ everywhere, try the handful of rigid
+motions before believing it.
+
 ---
 
 ## Checklist

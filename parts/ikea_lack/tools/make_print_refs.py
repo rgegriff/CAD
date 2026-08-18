@@ -20,7 +20,7 @@ import trimesh
 
 from cadlib.meshops import _stl_as_trimesh
 from parts.ikea_lack.lack import (
-    DONOR_Z, PRINT_FRAME, PRINT_REF_DIR, donor, donor_twin,
+    DONOR_Z, PRINT_FRAME, PRINT_REF_DIR, TWIN_SPIN_Z, donor, donor_twin,
 )
 
 
@@ -36,20 +36,24 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     jobs = []
     for family, spin in PRINT_FRAME.items():
-        jobs.append((family, donor(family), spin))
+        jobs.append((family, donor(family), spin, 0.0))
         twin = donor_twin(family)
         if twin:
-            # the mirrored twin lays down with the SAME rotation: measured,
-            # not assumed — laying it -90 instead matches nothing
-            jobs.append((f"{family}_twin", twin, spin))
+            # the mirrored twin lays down with the SAME X rotation (measured:
+            # -90 instead matches nothing), then spins about Z to meet the
+            # hand we actually model
+            jobs.append((f"{family}_twin", twin, spin, TWIN_SPIN_Z.get(family, 0.0)))
 
-    for family, src, spin in jobs:
+    for family, src, spin, spin_z in jobs:
         if not src or not pathlib.Path(src).is_file():
             print(f"  skip {family}: donor STL not on this machine")
             continue
         # same pipeline the part goes through: xy-centred at the donor's own
         # z datum, then the print rotation, then re-datumed
         m = rotate_x(_stl_as_trimesh(src, center="xy"), spin)
+        if spin_z:
+            m.apply_transform(trimesh.transformations.rotation_matrix(
+                np.radians(spin_z), (0, 0, 1)))
         lo, hi = m.bounds
         m.apply_translation((
             -(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2],
