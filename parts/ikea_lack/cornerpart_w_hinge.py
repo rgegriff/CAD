@@ -18,7 +18,10 @@ distance from a `hinge` leaf's centre to its knuckle:
     pin bore      O4.00 at (-34.50, 48.00), through Y
 
 That O4.00 on a 4 mm rod is nominal again, so the bore here is
-`SPEC.pin_bore` — the one fit the donor got right, kept deliberately.
+`SPEC.pin_seat` — the PRESSED end of the pivot. The rod is a press fit
+here and turns in the `hinge` leaf, so this bore is nominal while the
+hinge's is +0.20. Donor cut them 4.00 and 4.18; that difference is the
+joint working, not an inconsistency, so it survives as two named fits.
 
 Preview:  cad show ikea_lack.cornerpart_w_hinge
 Verify:   cad diff ikea_lack.cornerpart_w_hinge
@@ -207,7 +210,7 @@ def build(p: Params | None = None) -> cq.Workplane:
     body = body.cut(
         cq.Workplane("XZ", origin=(0, p.pin_y1, 0))
         .center(*p.pin_at)
-        .circle(s.pin_bore / 2)
+        .circle(s.pin_seat / 2)
         .extrude(p.pin_y1 - p.pin_y0)
     )
 
@@ -242,9 +245,9 @@ def mirrored(p: Params | None = None) -> cq.Workplane:
 
 
 def show():
-    from cadlib.preview import show_object
+    from cadlib.preview import show as _show
 
-    show_object(build(), name="ikea_lack.cornerpart_w_hinge")
+    _show(build(), names=["ikea_lack.cornerpart_w_hinge"])
 
 
 if __name__ == "__main__":

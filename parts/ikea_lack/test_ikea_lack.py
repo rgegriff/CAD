@@ -270,3 +270,106 @@ def test_build_is_skippable_while_nothing_is_modelled(monkeypatch):
     monkeypatch.setattr(il, "families", lambda: [])
     with pytest.raises(NotImplementedError):
         il.build()
+
+
+# ---------------------------------------------------------------------------
+# the hinge joint: two parts, three fits
+# ---------------------------------------------------------------------------
+
+
+def test_pivot_is_pressed_one_end_and_turning_the_other():
+    """The rod cannot be a clearance fit at both ends or it walks out.
+
+    Donor cut the bracket at 4.00 and the hinge at 4.18 — measured off the
+    two STLs. That is the joint working, so it survives as two named fits.
+    A single `pin_bore` used by both parts is the bug this guards.
+    """
+    s = Spec()
+    assert s.pin_seat < s.pin_bore, "rod presses in the bracket, turns in the hinge"
+    assert s.pin_seat == pytest.approx(DONOR_FITS["pin_seat"])
+    assert s.pin_bore == pytest.approx(DONOR_FITS["pin_bore"])
+
+
+def test_donor_knuckle_was_a_near_zero_clearance_turning_fit():
+    """Same habit as the acrylic slot, on a joint that has to rotate."""
+    donor_clr = DONOR_FITS["hinge_pocket_d"] - DONOR_FITS["hinge_knuckle_len"]
+    assert donor_clr < 0.25, "this test is about how tight the donor cut it"
+    assert Spec().fit.knuckle_clr > donor_clr, "the fork must open it up"
+
+
+def test_knuckle_is_sized_from_the_pocket_that_receives_it():
+    from parts.ikea_lack.lack import HINGE_POCKET_D
+
+    s = Spec()
+    assert s.knuckle_len < HINGE_POCKET_D
+    assert HINGE_POCKET_D - s.knuckle_len == pytest.approx(s.fit.knuckle_clr)
+    s.fit.knuckle_clr = 1.0
+    assert s.knuckle_len == pytest.approx(HINGE_POCKET_D - 1.0)
+
+
+def test_hinge_knuckle_actually_tracks_the_fit():
+    """The derivation has to reach the geometry, not just the Spec."""
+    import parts.ikea_lack.hinge as hinge
+    from parts.ikea_lack.lack import SPEC
+
+    before = SPEC.fit.knuckle_clr
+    try:
+        a = hinge.build().val().Volume()
+        SPEC.fit.knuckle_clr = before + 2.0
+        b = hinge.build().val().Volume()
+    finally:
+        SPEC.fit.knuckle_clr = before
+    assert b < a, "a shorter knuckle must remove material"
+
+
+def test_leaf_shoulders_straddle_the_brackets_walls():
+    """Why the leaf is 25 wide: pocket + both walls, and nothing spare.
+
+    2.98 + 19.02 + 2.98 = 24.98 against a 25.00 leaf. Recorded because it
+    is the joint's third fit and the donor left it at 0.02 — if the leaf
+    width ever becomes derived, this is the relationship it derives from.
+    """
+    from parts.ikea_lack.hinge import Params as HingeParams
+    from parts.ikea_lack.lack import HINGE_POCKET_D
+
+    wall = 2.98
+    assert HingeParams().width == pytest.approx(
+        HINGE_POCKET_D + 2 * wall, abs=0.05
+    )
+
+
+def test_hinge_outer_size_is_the_knuckles_not_the_panels():
+    """Thicker stock must eat the jaws, not grow the leaf.
+
+    A leaf thicker than 2 * knuckle_r stands proud of the knuckle at both
+    faces: the knuckle floats off the bed by the difference and stops short
+    of the top by it. It also costs door swing — the leaf's root corners
+    move further from the pin, and the bracket's mouth is a fixed 182 deg.
+    """
+    import parts.ikea_lack.hinge as hinge
+    from parts.ikea_lack.lack import SPEC
+
+    before = SPEC.mat.panel_t
+    try:
+        thin, thin_jaw = hinge.thickness(), hinge.jaw()
+        SPEC.mat.panel_t = before + 1.0
+        assert hinge.thickness() == pytest.approx(thin), "outer size must not move"
+        assert hinge.jaw() == pytest.approx(thin_jaw - 0.5), "jaws take the change"
+    finally:
+        SPEC.mat.panel_t = before
+
+    assert hinge.thickness() == pytest.approx(2 * hinge.Params().knuckle_r)
+
+
+def test_hinge_refuses_stock_that_would_leave_no_jaw():
+    """Held at a fixed outer size, a thick enough sheet has nowhere to go."""
+    import parts.ikea_lack.hinge as hinge
+    from parts.ikea_lack.lack import SPEC
+
+    before = SPEC.mat.panel_t
+    try:
+        SPEC.mat.panel_t = 7.0        # jaw would be 0.70
+        with pytest.raises(ValueError, match="min_jaw"):
+            hinge.build()
+    finally:
+        SPEC.mat.panel_t = before

@@ -15,12 +15,19 @@ import importlib
 import pytest
 
 from parts.ikea_lack import DONOR_BBOX, SPEC, families
+from parts.ikea_lack.lack import TWIN_SPIN_X
 
 
 def _clip_jaw() -> float:
     from parts.ikea_lack.acrylic_glass_cornerpart import Params as ClipParams
 
     return ClipParams().plate
+
+def _hinge_thickness() -> float:
+    from parts.ikea_lack.hinge import thickness
+
+    return thickness()
+
 
 # family -> expected (x, y, z), or None to use DONOR_BBOX sorted
 EXPECTED = {
@@ -33,7 +40,11 @@ EXPECTED = {
     ),
     "grip_cover": (20.0, 20.0, 4.0),
     "doorstop": (50.8, 15.0, 14.0),
-    "hinge": (35.0, 25.0, 9.0),
+    # a channel, like the clip — but UNLIKE the clip its outer size is
+    # pinned by the knuckle, so thicker stock eats the jaws instead of
+    # growing the part. Donor's envelope, at any sheet.
+    "hinge": (35.0, 25.0, _hinge_thickness()),
+    "hinge_mirrored": (35.0, 25.0, _hinge_thickness()),
     "grip": (120.0, 23.0, 20.0),
     "led_mount": (205.0, 19.25, 31.5),
     "top_panel_holder": (55.0, 55.0, 6.0),
@@ -65,7 +76,10 @@ MIRRORED = {
     # XZ, not XY: build() is print-framed (+90 about X), which turns the
     # donor's Z flip into a Y flip. Verified against the donor twin.
     "cornerpart_w_hinge": "XZ",
-    "hinge": "XY",
+    # ZX (Y negated), not the donor's Z flip. Same solid either way — the
+    # part is 99.84% Z-symmetric and Rx180 . mirror(XY) == mirror(ZX) — but
+    # ZX leaves it on the bed instead of under it. See hinge.mirrored().
+    "hinge": "XZ",
     "top_panel_cornerpart": "XZ",
 }
 
@@ -213,20 +227,44 @@ def test_mirror_matches_the_donor_twin(name):
     if twin is None:
         pytest.skip(f"{name}: donor ships no mirrored twin here")
 
-    def as_ref(path):
+    def datum(m):
+        """XY-centred, sitting on z=0."""
+        lo, hi = m.bounds
+        m.apply_translation(
+            (-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
+        return m
+
+    # Only families whose donor twin is shipped in a DIFFERENT POSE from
+    # its base need re-datuming; the rest already share a frame by
+    # construction, and forcing them onto z=0 would undo the top-datum that
+    # in_donor_frame applied (the clip is 12.37 tall against a 9 donor, so
+    # aligning bottoms instead of tops drops it to 54.8% and reads as a
+    # wrong mirror plane).
+    #
+    # The hinge needs it: its twin is stored at z -9..0 against a base at
+    # 0..9, so a grid taken from the base lands outside BOTH meshes, they
+    # agree everywhere as empty, and this test passes at 100% while
+    # comparing nothing whatsoever. It did exactly that until 2026-08-18.
+    reframe = name in TWIN_SPIN_X
+
+    def as_ref(path, spin_x=0.0):
         m = _stl_as_trimesh(path, center="xy")
         if name in PRINT_FRAME:
             m.apply_transform(trimesh.transformations.rotation_matrix(
                 np.radians(PRINT_FRAME[name]), (1, 0, 0)))
-            lo, hi = m.bounds
-            m.apply_translation(
-                (-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
-        return m
+            return datum(m)
+        if spin_x:
+            m.apply_transform(trimesh.transformations.rotation_matrix(
+                np.radians(spin_x), (1, 0, 0)))
+        return datum(m) if reframe else m
 
     mod = importlib.import_module(f"parts.ikea_lack.{name}")
-    ref_base, ref_twin = as_ref(donor(name)), as_ref(twin)
+    ref_base = as_ref(donor(name))
+    ref_twin = as_ref(twin, TWIN_SPIN_X.get(name, 0.0))
     ours_base = _cq_as_trimesh(mod.build(), 0.3)
     ours_twin = _cq_as_trimesh(mod.mirrored(), 0.3)
+    if reframe:
+        ours_base, ours_twin = datum(ours_base), datum(ours_twin)
 
     lo, hi = ref_base.bounds
     grid = np.array([
@@ -262,6 +300,7 @@ DRILLED = {
     "doorstop": 4,          # 2 screws + 2 magnet pockets
     "grip_cover": 2,
     "hinge": 1,
+    "hinge_mirrored": 1,
     "grip": 4,
     "led_mount": 3,
     "top_panel_holder": 3,
@@ -293,6 +332,20 @@ def _voids():
         ],
         # the one O15 bore that pierces the back flange
         "cornerpart_rear": [(-11.0, -19.5, 28.0)],
+        # the panel channel. A solid leaf was this part's entire +41.2%,
+        # and a leaf that fails to open is still a valid solid of the right
+        # envelope — only asking whether the gap is empty catches it.
+        "hinge": [
+            (10.0, 5.0, _hinge_thickness() / 2),    # open end
+            (-5.0, -8.0, _hinge_thickness() / 2),   # near the root
+        ],
+        # the same two points with Y negated — the mirror has to carry the
+        # channel with it, and a mirror that quietly returned the base part
+        # would pass every envelope and volume check in this file
+        "hinge_mirrored": [
+            (10.0, -5.0, _hinge_thickness() / 2),
+            (-5.0, 8.0, _hinge_thickness() / 2),
+        ],
         # George read these five off the viewer against the donor; sampled
         # just inside the slab face at y=3 rather than on it at y=4
         "cornerpart_w_hinge": [
@@ -315,6 +368,19 @@ def _solids():
         # a pin bore at (-34.50, 48.00), 13 mm apart, which is the distance
         # from a hinge leaf's centre to its knuckle.
         "cornerpart_w_hinge": [(8.7, 3.0, 27.8)],
+        # The channel is closed at -Y and the knuckle is solid through. Cut
+        # the channel the full width and the panel has nothing to stop
+        # against; run it into the knuckle and the pivot loses its bore
+        # wall. Both leave a valid solid of the right envelope.
+        "hinge": [
+            (10.0, -11.0, _hinge_thickness() / 2),    # back wall
+            (-15.0, 0.0, _hinge_thickness() / 2),     # knuckle
+        ],
+        # back wall now at +y, knuckle unmoved
+        "hinge_mirrored": [
+            (10.0, 11.0, _hinge_thickness() / 2),
+            (-15.0, 0.0, _hinge_thickness() / 2),
+        ],
     }
 
 

@@ -157,6 +157,16 @@ class Fits:
     screw_clr: float = 0.50      # clearance hole: the screw must NOT bite here
     m4_clr: float = 0.40
     pin_clr: float = 0.20        # hinge pivot — donor's 0.20 was already right
+    # The rod is NOT a clearance fit at both ends. It is pressed into the
+    # bracket and the hinge turns on it, so the bracket's seat is nominal.
+    # Give both ends clearance and the pivot has nothing holding it: the rod
+    # walks out of the -y face, which is open. Donor: bracket O4.01, hinge
+    # O4.18, measured off the two STLs. Kept as two named fits, not one.
+    pin_press: float = 0.0
+    # Knuckle in the bracket's pocket, along the pin. Donor left 19.02 of
+    # pocket for an 18.78 knuckle — 0.12 a side, which is the same
+    # zero-clearance habit as the acrylic slot, on a joint that has to turn.
+    knuckle_clr: float = 0.40
 
     # printing
     leg_clr: float = 0.40        # bracket wrapping a 50 mm leg, per side
@@ -248,8 +258,18 @@ class Spec:
 
     @property
     def pin_bore(self) -> float:
-        """Hinge pivot bore. Donor: 4.20."""
+        """Hinge pivot bore — the TURNING end, in `hinge`. Donor: 4.20."""
         return self.hw.pin_d + self.fit.pin_clr
+
+    @property
+    def pin_seat(self) -> float:
+        """Pivot seat — the PRESSED end, in `cornerpart_w_hinge`. Donor: 4.00."""
+        return self.hw.pin_d + self.fit.pin_press
+
+    @property
+    def knuckle_len(self) -> float:
+        """Knuckle length along the pin, from the pocket that receives it."""
+        return HINGE_POCKET_D - self.fit.knuckle_clr
 
     # -- structure --------------------------------------------------------
     @property
@@ -271,6 +291,12 @@ DONOR_DIR = os.path.expanduser(
 
 # The fits as the donor cut them. Kept so parts can be diffed against the
 # STL they replace, and so "what did we actually change" stays answerable.
+# Depth of the knuckle pocket in cornerpart_w_hinge, along the pin. Lives
+# here rather than in either part because it is the interface BETWEEN them:
+# the bracket cuts the pocket to it and the hinge sizes its knuckle from it,
+# so putting it in one of the two parts would let them drift apart.
+HINGE_POCKET_D = 19.0        # donor: pocket spans y 1.00..-18.00
+
 DONOR_FITS = {
     "panel_t_design": 3.00,  # the sheet the donor was drawn around
     "panel_slot": 3.00,      # for a 3 mm sheet — zero clearance
@@ -286,7 +312,10 @@ DONOR_FITS = {
     "screw_hole": 3.50,      # for a 3.5 screw — zero clearance
     "csink_d": 7.70,
     "m4_hole": 4.00,         # zero clearance
-    "pin_bore": 4.20,
+    "pin_bore": 4.20,        # hinge — the turning end
+    "pin_seat": 4.00,        # cornerpart_w_hinge — the pressed end, nominal
+    "hinge_pocket_d": 19.02,      # measured: pocket y -18.00..1.02
+    "hinge_knuckle_len": 18.78,   # measured: knuckle y -9.48..9.30
     "hinge_knuckle_bore": 10.00,   # x 24.90 deep, in cornerpart_w_hinge
     "nut_recess": 8.00,            # in grip
     "holder_h": 20.00,             # holder profile height, for that 3 mm sheet
@@ -309,6 +338,7 @@ DONOR_BBOX = {
     "grip": (120.0, 23.0, 20.0),
     "grip_cover": (20.0, 20.0, 4.0),
     "hinge": (35.0, 25.0, 9.0),
+    "hinge_mirrored": (35.0, 25.0, 9.0),
     "led_mount": (205.0, 19.25, 31.5),
     "top_acrylic_panel_holder": (205.0, 8.0, 20.0),
     "top_panel_cornerpart": (70.0, 70.0, 70.0),
@@ -329,6 +359,7 @@ DONOR_STL = {
     "grip": "IL2_grip_x2.stl",
     "grip_cover": "IL2_grip_cover_x4.stl",
     "hinge": "IL2_hinge_x2.stl",
+    "hinge_mirrored": "IL2_hinge_mirrored_x2.stl",
     "led_mount": "IL2_led_mount_x6.stl",
     "top_acrylic_panel_holder": "IL2_top_acrylic_panel_holder_x2.stl",
     "top_panel_cornerpart": "IL2_top_panel_corneerpart_rear_x2.stl",  # sic
@@ -365,6 +396,7 @@ DONOR_Z = {
     "grip": (0.00, 20.00),
     "grip_cover": (0.00, 4.00),
     "hinge": (0.00, 9.00),
+    "hinge_mirrored": (-9.00, 0.00),   # donor ships the twin below z=0
     "led_mount": (-27.00, 4.50),
     "top_acrylic_panel_holder": (-20.00, 0.00),
     "top_panel_cornerpart": (-5.00, 65.00),
@@ -398,6 +430,14 @@ PRINT_REF_DIR = os.path.join(
 # entirely — 60.5% agreement against 98.4% with it.
 TWIN_SPIN_Z = {
     "cornerpart_w_hinge": 180.0,
+}
+
+# family -> rotation about X, in degrees, that puts the donor's twin into
+# the pose we model it in. The donor flips the hinge in Z and we flip it in
+# Y; Rx180 . mirror("XY") == mirror("ZX"), so the solids are equal and only
+# the pose differs. Without this a correct mirror diffs as a total mismatch.
+TWIN_SPIN_X = {
+    "hinge": 180.0,
 }
 
 

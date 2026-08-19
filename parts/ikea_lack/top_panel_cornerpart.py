@@ -85,9 +85,9 @@ def mirrored(p: Params | None = None) -> cq.Workplane:
 
 
 def show():
-    from cadlib.preview import show_object
+    from cadlib.preview import show as _show
 
-    show_object(build(), name="ikea_lack.top_panel_cornerpart")
+    _show(build(), names=["ikea_lack.top_panel_cornerpart"])
 
 
 if __name__ == "__main__":

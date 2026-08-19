@@ -20,7 +20,8 @@ import trimesh
 
 from cadlib.meshops import _stl_as_trimesh
 from parts.ikea_lack.lack import (
-    DONOR_Z, PRINT_FRAME, PRINT_REF_DIR, TWIN_SPIN_Z, donor, donor_twin,
+    DONOR_Z, PRINT_FRAME, PRINT_REF_DIR, TWIN_SPIN_X, TWIN_SPIN_Z, donor,
+    donor_twin,
 )
 
 
@@ -35,14 +36,24 @@ def main() -> None:
     out = pathlib.Path(PRINT_REF_DIR)
     out.mkdir(parents=True, exist_ok=True)
     jobs = []
-    for family, spin in PRINT_FRAME.items():
-        jobs.append((family, donor(family), spin, 0.0))
+    # PRINT_FRAME families need their own reference laid down too; TWIN_SPIN_X
+    # families are already in the print pose and need only the twin re-posed.
+    for family in sorted(set(PRINT_FRAME) | set(TWIN_SPIN_X)):
+        spin = PRINT_FRAME.get(family, 0.0)
+        if family in PRINT_FRAME:
+            jobs.append((family, donor(family), spin, 0.0))
         twin = donor_twin(family)
         if twin:
             # the mirrored twin lays down with the SAME X rotation (measured:
-            # -90 instead matches nothing), then spins about Z to meet the
-            # hand we actually model
-            jobs.append((f"{family}_twin", twin, spin, TWIN_SPIN_Z.get(family, 0.0)))
+            # -90 instead matches nothing), plus any extra spin that carries
+            # the donor's choice of mirror plane into ours, then spins about
+            # Z to meet the hand we actually model
+            jobs.append((
+                f"{family}_twin",
+                twin,
+                spin + TWIN_SPIN_X.get(family, 0.0),
+                TWIN_SPIN_Z.get(family, 0.0),
+            ))
 
     for family, src, spin, spin_z in jobs:
         if not src or not pathlib.Path(src).is_file():

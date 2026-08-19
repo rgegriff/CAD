@@ -70,9 +70,9 @@ def build(p: Params | None = None) -> cq.Workplane:
 
 
 def show():
-    from cadlib.preview import show_object
+    from cadlib.preview import show as _show
 
-    show_object(build(), name="ikea_lack.doorstop")
+    _show(build(), names=["ikea_lack.doorstop"])
 
 
 if __name__ == "__main__":
