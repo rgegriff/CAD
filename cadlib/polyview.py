@@ -15,6 +15,10 @@ never closes. Flags:
     --components   also register each entry of the part's components() as a
                    toggleable structure (hidden by default; flip them on in
                    the tree to inspect the decomposition)
+    --animate      animated mechanism view instead of build(): the part's
+                   animation() bodies are tessellated once and re-posed every
+                   frame with rigid 4x4s from its animation_frame(), driven
+                   by a play button + sliders from animation_controls()
     --heatmap      color the part by |distance| to its first STL reference
                    (adds ~10-30s per rebuild for the proximity query)
     --diff         overlay signed-deviation sites vs the first STL reference
@@ -67,13 +71,36 @@ def _element_to_dict(e: scenelib.SceneElement) -> dict:
 
 
 def _build_scene(mod, components: bool, heatmap: bool, tol: float,
-                 diff: bool = False, overage: float | None = None) -> list[dict]:
+                 diff: bool = False, overage: float | None = None,
+                 animate: bool = False) -> list[dict]:
     """Worker-thread half: rebuild the part and tessellate everything.
 
     Composition (part + refs + components, and the overage A/B pair) is
     shared with cadlib.scene; heatmap and diff overlays stay here — they're
     polyview-only for now (v2 for the shared scene-modes composer)."""
     mod = importlib.reload(mod)
+
+    if animate:
+        # animation() bodies instead of build(): local frames, tessellated
+        # once here — the window re-poses them per frame with rigid 4x4s.
+        # Every other overlay measures the BUILT part against a reference,
+        # so none of them apply in this mode; the gold STL refs still do.
+        from cadlib.meshops import _stl_as_trimesh
+
+        scene = []
+        for i, (nm, v) in enumerate(mod.animation().items()):
+            av, af = scenelib._to_arrays(v, tol)
+            scene.append(dict(
+                name=f"anim:{nm}", V=av, F=af,
+                color=scenelib.PALETTE[i % len(scenelib.PALETTE)], alpha=1.0,
+            ))
+        for r in scenelib._stl_refs(mod):
+            tm = _stl_as_trimesh(r, center="xy")
+            scene.append(dict(
+                name=f"ref:{Path(r).stem[:32]}", V=np.asarray(tm.vertices),
+                F=np.asarray(tm.faces), color=scenelib.GOLD, alpha=0.35,
+            ))
+        return scene
 
     obj = mod.build()
     V, F = scenelib._to_arrays(obj, tol)
@@ -180,7 +207,7 @@ def _save_views(part: str, views: dict) -> None:
     VIEWS_FILE.write_text(json.dumps(allviews, indent=1))
 
 
-def _write_state(ps, part: str, names: list[str]) -> None:
+def _write_state(ps, part: str, names: list[str], ui: dict | None = None) -> None:
     state: dict = {"part": part, "t": time.time(), "structures": {}}
     for n in names:
         try:
@@ -194,21 +221,38 @@ def _write_state(ps, part: str, names: list[str]) -> None:
     try:
         if ps.have_selection():
             sel = ps.get_selection()
+            pos = getattr(sel, "position", None)
             state["selection"] = {
                 "structure": getattr(sel, "structure_name", str(sel)),
                 "index": getattr(sel, "local_index", None),
+                "position": None if pos is None else [round(float(v), 4) for v in pos],
             }
     except Exception:
         pass
+    if ui:
+        a, b = ui.get("measure_A"), ui.get("measure_B")
+        if a is not None or b is not None:
+            m: dict = {}
+            if a is not None:
+                m["A"] = [round(float(v), 4) for v in a]
+            if b is not None:
+                m["B"] = [round(float(v), 4) for v in b]
+            if a is not None and b is not None:
+                d = np.subtract(b, a)
+                m["dist"] = round(float(np.linalg.norm(d)), 4)
+                m["delta"] = [round(float(v), 4) for v in d]
+            state["measure"] = m
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps(state, indent=1))
 
 
-def _handle_commands(ps, part: str, views: dict) -> None:
+def _handle_commands(ps, part: str, views: dict, ui: dict) -> None:
     """Drain the inbox: [{"cmd": "screenshot", "path": ...},
     {"cmd": "toggle", "name": ..., "enabled": bool},
     {"cmd": "set_view", "view": {...}},
-    {"cmd": "save_view", "name": ...}, {"cmd": "goto_view", "name": ...}]."""
+    {"cmd": "save_view", "name": ...}, {"cmd": "goto_view", "name": ...},
+    {"cmd": "measure", "A": [x,y,z], "B": [x,y,z]} (either end optional),
+    {"cmd": "measure_clear"}]."""
     if not CMD_FILE.exists():
         return
     try:
@@ -232,6 +276,15 @@ def _handle_commands(ps, part: str, views: dict) -> None:
                 _save_views(part, views)
             elif c["cmd"] == "goto_view":
                 ps.set_view_from_json(json.dumps(views[c["name"]]))
+            elif c["cmd"] == "measure":
+                for key in ("A", "B"):
+                    if c.get(key) is not None:
+                        ui[f"measure_{key}"] = np.asarray(c[key], dtype=float)
+                _sync_measure_markers(ps, ui)
+            elif c["cmd"] == "measure_clear":
+                ui.pop("measure_A", None)
+                ui.pop("measure_B", None)
+                _sync_measure_markers(ps, ui)
         except Exception:
             traceback.print_exc()
 
@@ -259,8 +312,83 @@ def _views_ui(ps, psim, part: str, views: dict, ui: dict) -> None:
         _save_views(part, views)
 
 
+def _sync_measure_markers(ps, ui: dict) -> None:
+    """Mirror the measure endpoints into marker structures: a red dot per
+    captured point, plus the connecting segment once both ends exist."""
+    pts = [p for p in (ui.get("measure_A"), ui.get("measure_B")) if p is not None]
+    if pts:
+        ps.register_point_cloud(
+            "measure", np.array(pts), radius=0.004, color=(0.9, 0.15, 0.15))
+    else:
+        ps.remove_point_cloud("measure", error_if_absent=False)
+    if len(pts) == 2:
+        ps.register_curve_network(
+            "measure:line", np.array(pts), np.array([[0, 1]]),
+            radius=0.0012, color=(0.9, 0.15, 0.15))
+    else:
+        ps.remove_curve_network("measure:line", error_if_absent=False)
+
+
+def _measure_ui(ps, psim, ui: dict) -> None:
+    """Two-point ruler in the command UI: click a structure to pick (the
+    hit point, not just the nearest vertex), press A/B to capture each
+    end. Distance + axis deltas render here and in the state file."""
+    psim.Separator()
+    psim.TextUnformatted("measure")
+    changed = False
+    for key in ("A", "B"):
+        if psim.Button(f"{key} = pick"):
+            try:
+                if ps.have_selection():
+                    ui[f"measure_{key}"] = np.asarray(
+                        ps.get_selection().position, dtype=float)
+                    changed = True
+            except Exception:
+                traceback.print_exc()
+        psim.SameLine()
+        p = ui.get(f"measure_{key}")
+        psim.TextUnformatted(
+            "—" if p is None else f"({p[0]:.3f}, {p[1]:.3f}, {p[2]:.3f})")
+    a, b = ui.get("measure_A"), ui.get("measure_B")
+    if a is not None and b is not None:
+        d = b - a
+        psim.TextUnformatted(f"|AB| = {float(np.linalg.norm(d)):.3f} mm")
+        psim.TextUnformatted(f"dxyz = ({d[0]:+.3f}, {d[1]:+.3f}, {d[2]:+.3f})")
+    if (a is not None or b is not None) and psim.Button("clear##measure"):
+        ui.pop("measure_A", None)
+        ui.pop("measure_B", None)
+        changed = True
+    if changed:
+        _sync_measure_markers(ps, ui)
+
+
+def _anim_ui(ps, psim, state: dict) -> None:
+    """Play/pause + the part's kinematic sliders. Every frame, re-pose the
+    anim:* structures with the rigid 4x4s from the part's animation_frame()
+    — pure matrix updates, no geometry rebuild, so it runs at render rate."""
+    anim = state.get("anim")
+    if anim is None:
+        return
+    psim.Separator()
+    psim.TextUnformatted("animation")
+    if psim.Button("pause" if anim["playing"] else "play"):
+        anim["playing"] = not anim["playing"]
+    for k, (lo, hi, _default) in anim["controls"].items():
+        _, anim["values"][k] = psim.SliderFloat(k, anim["values"][k], lo, hi)
+    now = time.time()
+    dt = now - anim["t_prev"] if anim["playing"] else 0.0
+    anim["t_prev"] = now
+    tf = state["mod"].animation_frame(dt, anim["kin"], **anim["values"])
+    for n, T in tf.items():
+        try:
+            ps.get_surface_mesh(f"anim:{n}").set_transform(
+                np.asarray(T, dtype=float))
+        except Exception:
+            pass                      # structure hidden mid-swap — next frame
+
+
 def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
-          overage=None) -> int:
+          overage=None, animate=False) -> int:
     """Open the window on parts.<name> and live-reload it on every save.
 
     Rebuilds run in a SUBPROCESS, not a thread: OCCT booleans and the
@@ -273,6 +401,9 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
     from cadlib import registry
 
     mod = registry.load_part(name)
+    if animate and not hasattr(mod, "animation"):
+        print(f"part '{name}' has no animation() — nothing to animate")
+        return 1
     watched = Path(mod.__file__).parent
     scene_file = STATE_DIR / f"polyview_scene_{os.getpid()}.pkl"
 
@@ -290,6 +421,8 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
             cmd.append("--diff")
         if overage is not None:
             cmd += ["--overage", str(overage)]
+        if animate:
+            cmd.append("--animate")
         return subprocess.Popen(cmd)
 
     ps.set_program_name(f"cad polyview — {name}")
@@ -303,12 +436,21 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
 
     t0 = time.time()                         # first build synchronously
     names = _apply_scene(ps, _build_scene(mod, components, heatmap, tol,
-                                          diff=diff, overage=overage))
+                                          diff=diff, overage=overage,
+                                          animate=animate))
     print(f"built {name} in {time.time() - t0:.1f}s")
 
     views = _load_views(name)
     state = {"mtimes": snapshot(), "next_poll": 0.0, "names": names,
-             "ui": {"name": ""}, "ui_error": False, "worker": None}
+             "ui": {"name": ""}, "ui_error": False, "worker": None,
+             "mod": mod, "anim": None}
+    if animate:
+        controls = (mod.animation_controls()
+                    if hasattr(mod, "animation_controls") else {})
+        state["anim"] = {
+            "playing": True, "t_prev": time.time(), "controls": controls,
+            "values": {k: c[2] for k, c in controls.items()}, "kin": {},
+        }
 
     def poll_worker():
         w = state["worker"]
@@ -322,6 +464,14 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
             scene = pickle.loads(scene_file.read_bytes())
             scene_file.unlink(missing_ok=True)
             state["names"] = _apply_scene(ps, scene, state["names"])
+            _sync_measure_markers(ps, state["ui"])   # survive remove_all
+            if state["anim"] is not None:
+                # kinematics run in THIS process — track the edited source
+                state["mod"] = importlib.reload(state["mod"])
+                controls = state["mod"].animation_controls()
+                state["anim"]["controls"] = controls
+                for k, c in controls.items():
+                    state["anim"]["values"].setdefault(k, c[2])
             print("scene refreshed")
         else:
             print(f"rebuild failed (exit {rc}) — keeping the previous scene")
@@ -330,17 +480,19 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
         try:
             poll_worker()
             _views_ui(ps, psim, name, views, state["ui"])
+            _measure_ui(ps, psim, state["ui"])
+            _anim_ui(ps, psim, state)
         except Exception:
             if not state["ui_error"]:            # report once, keep running
                 state["ui_error"] = True
                 traceback.print_exc()
         now = time.time()
         if now < state["next_poll"]:
-            _handle_commands(ps, name, views)
+            _handle_commands(ps, name, views, state["ui"])
             return
         state["next_poll"] = now + 0.5
-        _handle_commands(ps, name, views)
-        _write_state(ps, name, state["names"])
+        _handle_commands(ps, name, views, state["ui"])
+        _write_state(ps, name, state["names"], state["ui"])
         cur = snapshot()
         if cur != state["mtimes"]:
             state["mtimes"] = cur
@@ -368,13 +520,14 @@ def _worker_main(argv: list[str]) -> int:
     ap.add_argument("--heatmap", action="store_true")
     ap.add_argument("--diff", action="store_true")
     ap.add_argument("--overage", type=float, default=None)
+    ap.add_argument("--animate", action="store_true")
     a = ap.parse_args(argv)
 
     from cadlib import registry
 
     t0 = time.time()
     scene = _build_scene(registry.load_part(a.name), a.components, a.heatmap, a.tol,
-                         diff=a.diff, overage=a.overage)
+                         diff=a.diff, overage=a.overage, animate=a.animate)
     Path(a.out).write_bytes(pickle.dumps(scene))
     print(f"rebuilt {a.name} in {time.time() - t0:.1f}s")
     return 0

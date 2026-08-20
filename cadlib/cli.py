@@ -103,6 +103,7 @@ def cmd_polyview(args) -> int:
     return polyview.watch(
         args.name, components=args.components, heatmap=args.heatmap,
         diff=args.diff, tol=args.tol, overage=args.overage,
+        animate=args.animate,
     )
 
 
@@ -533,6 +534,10 @@ def main(argv=None) -> int:
     p_pv.add_argument(
         "--components", action="store_true",
         help="also register the part's components() as toggleable structures",
+    )
+    p_pv.add_argument(
+        "--animate", action="store_true",
+        help="animated mechanism view driven by the part's animation() contract",
     )
     p_pv.add_argument(
         "--heatmap", action="store_true",

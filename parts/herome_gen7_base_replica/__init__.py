@@ -163,6 +163,19 @@ SHELF = [
     (-8.48, 39.26), (-13.96, 42.17), (-16.07, 43.12), (-18.70, 44.10),
 ]
 
+# Center tail web behind the hub (y, z box, x half-width tapers): the kit
+# fills the pocket between the fairing and the arch sculpt with an
+# onion-shaped web (see plan slices at z=31..43: rounded tip at y=-2.3,
+# z=43). Runs long at both ends on purpose — the hub swallows the front
+# edge and the arch ball sculpts the trailing edge, like the shelf.
+WEB_PROFILE = [(-9.5, 26.4), (-9.5, 49.0), (1.0, 49.0), (1.0, 26.4)]
+WEB_PLAN = [(-9.5, 4.7), (-4.5, 4.7), (-2.0, 1.8), (1.0, 0.9)]   # (y, x width)
+WEB_ZTAPER = [(26.0, 4.7), (43.0, 4.7), (49.0, 0.84)]            # (z, x width)
+
+# Foot plan taper (y, x width): the splitter foot is ~2mm wide where it
+# rises off the bell floor, flaring to the full 4.71 at its trailing edge.
+FOOT_PLAN = [(-22.0, 2.0), (-12.0, 3.5), (-3.0, 4.71), (1.0, 4.71)]
+
 # Bell stations (t behind face, radius, v of center): the intake converges
 # and its axis droops toward the nozzle.
 BELL = [
@@ -204,6 +217,9 @@ class Params:
     hub_well_x: float = 7.0
     hub_well_z: float = 46.97
     hub_well_r: float = 1.49
+    # Radius of the organic blend where the grille bars meet the hub fairing
+    # (and each other). Applied per-station in 2D — see _hub.
+    hub_blend: float = 2.5
 
     # Outlet mouth (vertical plane y=+2.2): rounded rect aiming at the nozzle.
     outlet_y: float = 2.2
@@ -310,22 +326,12 @@ def _body(p: Params) -> cq.Workplane:
     return body
 
 
-def _arch_cut(p: Params) -> cq.Workplane:
-    """Vaulted hotend cavity + open bay between the rear columns.
+def _wall_keeps() -> list[cq.Workplane]:
+    """y-dependent inner-face exceptions (see COLS): material carved OUT of
+    the arch cutter here survives on the part. Both hands, ready to cut.
 
-    Cut after the guts, so the splitter blade — the one part that crosses
-    the cavity, arching over the heatsink — is excepted from the cut.
-    """
-    vault = _prism_yz(ARCH, -13.5, 13.5)
-    bay = _prism_yz([(2.10, 24.7), (26, 24.7), (26, 51.02), (2.10, 51.02)], -13.5, 13.5)
-    pocket = _prism_yz(POCKET, -8.81, 8.81)
-    sy, sz, sr = p.arch_sphere
-    sphere = cq.Workplane(obj=cq.Solid.makeSphere(sr, cq.Vector(0, sy, sz)))
-    clip = cq.Workplane("XZ").polyline(_cols_profile(COLS)).close().extrude(60, both=True)
-    blade = _prism_yz(RIB, -0.42, 0.42)
-    cut = vault.union(bay).union(pocket).union(sphere).intersect(clip).cut(blade)
-    # y-dependent inner-face exceptions (see COLS): material carved out of
-    # the cutter here stays on the part
+    Shared with _arch_cut_pieces so its "these pieces union to exactly
+    _arch_cut" invariant holds — cut distributes over union."""
     rear = (
         cq.Workplane("XZ", origin=(0, 26.0, 0))
         .polyline(_REAR_RELIEF).close()
@@ -336,13 +342,76 @@ def _arch_cut(p: Params) -> cq.Workplane:
         .box(13.50 - 12.42, WALL_BAND_Y1 - 2.10, 51.02 - 27.6, centered=False)
         .translate((12.42, 2.10, 27.6))
     )
-    for keep in (rear, front):
-        cut = cut.cut(keep).cut(keep.mirror("YZ"))
+    return [k for keep in (rear, front) for k in (keep, keep.mirror("YZ"))]
+
+
+def _arch_solids(p: Params) -> tuple[dict, cq.Workplane, cq.Workplane]:
+    """The arch cut's raw volumes plus the clip and blade that bound them."""
+    solids = {
+        "vault": _prism_yz(ARCH, -13.5, 13.5),
+        "bay": _prism_yz([(2.10, 24.7), (26, 24.7), (26, 51.02), (2.10, 51.02)],
+                         -13.5, 13.5),
+        "pocket": _prism_yz(POCKET, -8.81, 8.81),
+    }
+    sy, sz, sr = p.arch_sphere
+    # full ball — makeSphere's default angles give only the upper hemisphere,
+    # which left an equator-plane scar and an unscooped tongue at the mouth
+    solids["sphere"] = cq.Workplane(
+        obj=cq.Solid.makeSphere(sr, cq.Vector(0, sy, sz), angleDegrees1=-90))
+    # clip carries the 13.50 face everywhere; the y-dependent exceptions are
+    # carved out of the finished cutter instead (see COLS and _wall_keeps)
+    clip = cq.Workplane("XZ").polyline(_cols_profile(COLS)).close().extrude(60, both=True)
+    blade = _prism_yz(RIB, -0.42, 0.42)
+    return solids, clip, blade
+
+
+def _arch_cut(p: Params) -> cq.Workplane:
+    """Vaulted hotend cavity + open bay between the rear columns.
+
+    Cut after the guts, so the splitter blade — the one part that crosses
+    the cavity, arching over the heatsink — is excepted from the cut.
+    """
+    solids, clip, blade = _arch_solids(p)
+    # the ball is kept out of the blade boolean entirely: the rib's back arc
+    # IS the fitted sphere circle, so ball-vs-blade is a tangent contact that
+    # nulls OCCT out. The ball also never overlaps the blade by more than the
+    # arc fit residual (~0.1), so skipping its blade exception only shaves
+    # slivers the kit's own sculpt shaves too.
+    ball = solids["sphere"]
+    prisms = None
+    for name, s in solids.items():
+        if name == "sphere":
+            continue
+        prisms = s if prisms is None else prisms.union(s)
+    # the tail web is excepted like the blade — the vault's front boundary
+    # hugs the old core back and would chop it — but NOT from the ball, so
+    # the sculpt still shapes the web's trailing edge
+    cut = prisms.intersect(clip).cut(blade).cut(_web(p)) \
+        .union(ball.intersect(clip))
+    for keep in _wall_keeps():
+        cut = cut.cut(keep)
     # the ARCH profile's front boundary is measured near the centerline; the
     # full-width extrusion juts "arms" into bell territory at high |x|. They
     # only ever cut air the bell already removed, but trimming them keeps
     # this component honest about what it actually removes.
     return cut.cut(cq.Workplane(obj=_bell(p)))
+
+
+def _arch_cut_pieces(p: Params) -> dict[str, cq.Workplane]:
+    """Each arch-cut volume clipped/trimmed on its own, for colored preview.
+    Intersect and cut distribute over union, so these pieces union to
+    exactly _arch_cut (the ball skips the blade exception there too)."""
+    solids, clip, blade = _arch_solids(p)
+    bell = cq.Workplane(obj=_bell(p))
+    out = {}
+    for name, s in solids.items():
+        piece = s.intersect(clip)
+        if name != "sphere":
+            piece = piece.cut(blade).cut(_web(p))
+        for keep in _wall_keeps():
+            piece = piece.cut(keep)
+        out[f"arch_cut.{name}"] = piece.cut(bell)
+    return out
 
 
 def _windows_and_slot(p: Params) -> list[cq.Workplane]:
@@ -397,17 +466,68 @@ def _core(p: Params) -> cq.Solid:
     return _loft_circles(CORE)
 
 
-def _grille(p: Params) -> cq.Workplane:
-    """The fan-guard cross and the duct splitter, as one component.
+def _tabval(table, t: float, col: int) -> float:
+    """Linear interpolation down a station table's column at t."""
+    lo = table[0]
+    for hi in table[1:]:
+        if t <= hi[0] or hi is table[-1]:
+            f = (t - lo[0]) / (hi[0] - lo[0])
+            return lo[col] + max(0.0, min(1.0, f)) * (hi[col] - lo[col])
+        lo = hi
+    return table[-1][col]
 
-    The vertical bar and the splitter are one continuous center blade: its
-    outline (fan face down the front, heatsink arch up the back) is the RIB
-    silhouette, and its width flares in two independent directions — backward
-    as it sweeps into the bore (BAR_V stations along the spine), and downward
-    into the 4.7mm duct-splitting foot. One loft can't express both flares,
-    but a union of simple width solids can: union = pointwise max of widths.
-    Intersecting the downward flare with the silhouette prism marries the
-    outline to the taper. The horizontal bar rides along as the cross piece.
+
+def _hub(p: Params) -> cq.Solid:
+    """Core fairing + both fan-guard bars as ONE loft of blended profiles.
+
+    The kit sculpts organic blends where the bars meet the hub fairing and
+    each other; a 3D seam fillet on the unioned lofts is hopeless (OCCT
+    gives up on the 52 seam edges crossing the ruled-loft patch rings), so
+    the blend happens per station in 2D instead: each fan-plane profile is
+    (core circle ∪ spine rect ∪ crossbar rect) closed with an offset
+    out/in pass, which rounds every concave corner with r = hub_blend and
+    leaves convex corners untouched. Lofting the rounded profiles yields
+    the blended cluster in one robust solid.
+    """
+    ts = sorted({row[0] for row in CORE} | {row[0] for row in BAR_V})
+    wires = []
+    for t in ts:
+        plane = _fan_plane(0.0, t)
+        slab = None
+        pieces = [
+            (0.0, _tabval(BAR_V, t, 1), _tabval(BAR_V, t, 2), 40.0, False),
+            (0.0, _tabval(BAR_H, t, 1), 38.0, _tabval(BAR_H, t, 2), False),
+        ]
+        if t <= CORE[-1][0]:
+            pieces.append((0.0, _tabval(CORE, t, 2), 0, _tabval(CORE, t, 1), True))
+        for u0, v0, a, b, circ in pieces:
+            wp = cq.Workplane(plane).center(u0, v0)
+            wp = wp.circle(b) if circ else wp.rect(a, b)
+            piece = wp.extrude(0.2)
+            slab = piece if slab is None else slab.union(piece)
+        origin = _fan(0, 0, FACE_D - t)
+        base = [f for f in slab.val().Faces()
+                if abs(f.normalAt().normalized().dot(N)) > 0.99
+                and abs((f.Center() - origin).dot(N)) < 0.01]
+        wire = base[0].outerWire()
+        if p.hub_blend:
+            wire = wire.offset2D(p.hub_blend, "arc")[0]
+            wire = wire.offset2D(-p.hub_blend, "arc")[0]
+        wires.append(wire)
+    return cq.Solid.makeLoft(wires, True)
+
+
+def _grille(p: Params) -> cq.Workplane:
+    """The duct-splitter blade — the part of the center cross that lives
+    below the hub cluster.
+
+    The blade's outline (fan face down the front, heatsink arch up the
+    back) is the RIB silhouette at minimum width, flaring downward into
+    the 4.7mm duct-splitting foot: a union of width solids (union =
+    pointwise max of widths), with the downward flare intersected against
+    the silhouette prism to marry the outline to the taper. The bar
+    lofts that used to live here (BAR_V spine, BAR_H crossbar) moved into
+    _hub so their seams against the core fairing get the 2D blend.
     """
     thin = _prism_yz(RIB, -0.42, 0.42)              # blade at minimum width
 
@@ -419,11 +539,34 @@ def _grille(p: Params) -> cq.Workplane:
     ]
     foot = _prism_yz(RIB, -2.355, 2.355).intersect(
         cq.Workplane(obj=cq.Solid.makeLoft(slabs, True)))
+    foot = foot.intersect(cq.Workplane(obj=_loft_xz_widths(FOOT_PLAN)))
 
-    spine = _loft_bar(BAR_V, horizontal=False)       # backward flare
-    crossbar = _loft_bar(BAR_H, horizontal=True)
-    return thin.union(foot).union(cq.Workplane(obj=spine)).union(
-        cq.Workplane(obj=crossbar))
+    return thin.union(foot)
+
+
+def _loft_xz_widths(stations) -> cq.Solid:
+    """Loft of tall x-width gates along y: (y, width) stations become
+    rect(width, 46) wires in XZ planes — intersect to taper a solid's
+    x extent as a function of y."""
+    wires = [
+        cq.Workplane("XZ", origin=(0, y, 37.0)).rect(w, 46.0).val()
+        for y, w in stations
+    ]
+    return cq.Solid.makeLoft(wires, True)
+
+
+def _web(p: Params) -> cq.Workplane:
+    """Center tail web between the hub and the arch sculpt (the kit's
+    onion): a yz box prism tapered in x by both height and depth gates.
+    The arch cut excepts it (like the blade) so the vault's core-hugging
+    front boundary doesn't chop it; the ball still sculpts its tail."""
+    web = _prism_yz(WEB_PROFILE, -2.35, 2.35)
+    zslabs = [
+        cq.Workplane("XY", origin=(0, -4.0, z)).rect(w, 30.0).val()
+        for z, w in WEB_ZTAPER
+    ]
+    web = web.intersect(cq.Workplane(obj=cq.Solid.makeLoft(zslabs, True)))
+    return web.intersect(cq.Workplane(obj=_loft_xz_widths(WEB_PLAN)))
 
 
 def _ball_capped_specs(p: Params) -> list[tuple]:
@@ -503,11 +646,13 @@ def _holes(p: Params) -> list[cq.Solid]:
                 cq.Vector(-sx, 0, 0), depth=7.9)
 
     # rear-window probe/sensor mounts (side2; the airway-facing side1 pair
-    # is drilled below with the ball-capped set)
+    # is drilled below with the ball-capped set). 3.65 deep so the bores end
+    # 0.6 clear of the 13.5 inner-wall face ahead of the wing stop — the kit
+    # drills them through, leaving them open-ended into the arch.
     for sx in (1, -1):
         for y, z in p.side2_holes:
             cuts += _insert_hole(p, cq.Vector(sx * 17.45, y, z),
-                                 cq.Vector(-sx, 0, 0), depth=4.5)
+                                 cq.Vector(-sx, 0, 0), depth=3.65)
 
     # ball-capped drills: bores through the sleeves _ball_capped_drills added
     for pnt, d, depth in _ball_capped_specs(p):
@@ -534,12 +679,13 @@ def components(p: Params | None = None) -> dict:
     p = p or Params()
     return {
         "body": _body(p),
-        "arch_cut": _arch_cut(p),
+        **_arch_cut_pieces(p),
         "windows_and_slot": _windows_and_slot(p),
         "bell": cq.Workplane(obj=_bell(p)),
         "outlet": cq.Workplane(obj=_outlet(p)),
         "shelf": _shelf(p),
-        "core": cq.Workplane(obj=_core(p)),
+        "hub": cq.Workplane(obj=_hub(p)),
+        "web": _web(p),
         "grille": _grille(p),
         "ball_capped_drills": _ball_capped_drills(p),
     }
@@ -556,7 +702,7 @@ def build(p: Params | None = None) -> cq.Workplane:
 
     # put the flow-guiding guts back in, clipped to the outer envelope
     envelope = _body(p)
-    for add in (_shelf(p), _core(p), _grille(p), *_ball_capped_drills(p)):
+    for add in (_shelf(p), _hub(p), _web(p), _grille(p), *_ball_capped_drills(p)):
         if not isinstance(add, cq.Workplane):
             add = cq.Workplane(obj=add)
         solid = solid.union(add.intersect(envelope))

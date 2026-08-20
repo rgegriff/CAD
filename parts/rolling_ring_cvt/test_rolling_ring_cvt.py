@@ -7,6 +7,7 @@ static parts across the full steering range via boolean intersection.
 
 import math
 
+import numpy as np
 import pytest
 
 from cadlib.testing import assert_valid_solid
@@ -14,8 +15,13 @@ from cadlib.testing import assert_valid_solid
 from . import (
     FIXED_AZS,
     KNUCKLE_AZS,
+    ROD_RPS,
     SLIDER_AZ,
     Params,
+    _place_mat,
+    animation,
+    animation_controls,
+    animation_frame,
     bearing_vitamin,
     build,
     build_collar,
@@ -26,6 +32,7 @@ from . import (
     build_retainer,
     build_slider,
     collar_psi,
+    components,
     overlap_volume,
     place_radial,
     rod_vitamin,
@@ -64,6 +71,25 @@ def test_all_bodies_are_valid_solids():
 def test_print_plate_builds():
     plate = build(P)
     assert plate.val() is not None
+
+
+def test_components_is_the_assembled_mechanism():
+    """components() drives polyview --components: every body placed in
+    assembly position at the demo tilt, plus the vitamins."""
+    comps = components(P)
+    expected = {"hub_upper", "hub_lower", "collar", "retainer", "slider",
+                "foot", "rod_12mm"}
+    expected |= {f"knuckle_{az}" for az in KNUCKLE_AZS}
+    expected |= {f"623zz_{az}" for az in KNUCKLE_AZS}
+    assert set(comps) == expected
+    for name, obj in comps.items():
+        vol = sum(s.Volume() for s in obj.vals())
+        assert vol > 100, f"{name}: implausibly small volume {vol:.1f} mm^3"
+    # Placement check: each knuckle's bearing sits on the rod at its azimuth,
+    # so knuckle material must appear near that azimuth, not at the origin.
+    k = comps["knuckle_90"]
+    c = k.val().Center()
+    assert c.y > 10, f"knuckle_90 not placed radially (center {c})"
 
 
 def test_knuckle_swings_clear_of_hub(hub, knuckle):
@@ -105,7 +131,7 @@ def test_collar_clears_everything(hub, knuckle):
         for az in KNUCKLE_AZS:
             k = place_radial(knuckle, az, theta)
             assert overlap_volume(c, k) < TOL, f"collar vs knuckle az={az} theta={theta}"
-    assert psi_max < 10, "servo tab throw should stay small"
+    assert abs(psi_max) < 10, "servo tab throw should stay small"
 
 
 def test_retainer_captures_but_clears(hub):
@@ -139,6 +165,21 @@ def test_pin_stays_inside_slot_band():
     assert P.slot_w > P.pin_d + 0.2
 
 
+def test_collar_slot_tracks_crank_pin():
+    """The rotated slot must stay on the tilted pin: angular mismatch at the
+    collar wall under the slot's mechanical slack ((slot_w - pin_d)/2)."""
+    r_wall = (P.col_rin + P.col_rout) / 2
+    slack_deg = math.degrees((P.slot_w - P.pin_d) / 2 / r_wall)
+    for theta in (25.0, -25.0, P.max_theta):
+        psi = collar_psi(P, theta)
+        for az in KNUCKLE_AZS:
+            pin = _place_mat(az, theta) @ np.array([0, -P.lever_e, r_wall, 1.0])
+            pin_az = math.degrees(math.atan2(pin[1], pin[0]))
+            mismatch = ((az + psi - pin_az) + 180) % 360 - 180
+            assert abs(mismatch) < slack_deg, (
+                f"az={az} theta={theta}: slot misses pin by {mismatch:+.2f} deg")
+
+
 def test_kinematics_sanity():
     assert abs(P.lead(0.0)) < 1e-9
     assert P.lead(45.0) == pytest.approx(math.pi * P.rod_d, rel=1e-6)
@@ -149,3 +190,85 @@ def test_kinematics_sanity():
 def test_fixed_stations_are_symmetric():
     assert set(FIXED_AZS) == {210, 330}
     assert SLIDER_AZ == 90
+
+
+# ------------------------------------------------------------- animation
+
+def _apply(T: np.ndarray, v) -> np.ndarray:
+    return (T @ np.array([v.x, v.y, v.z, 1.0]))[:3]
+
+
+def test_animation_contract_shapes():
+    """Bodies, controls, and frame transforms agree on names and types."""
+    bodies = animation(P)
+    assert set(bodies) == set(components(P))
+    ctrl = animation_controls(P)
+    lo, hi, default = ctrl["theta"]
+    assert (lo, hi) == (-P.max_theta, P.max_theta)
+    assert lo <= default <= hi
+    tf = animation_frame(0.0, {}, P, theta=default)
+    assert set(tf) == set(bodies)
+    for name, T in tf.items():
+        T = np.asarray(T)
+        assert T.shape == (4, 4), name
+        # rigid: rotation block orthonormal, bottom row homogeneous
+        assert np.allclose(T[:3, :3] @ T[:3, :3].T, np.eye(3), atol=1e-9), name
+        assert np.allclose(T[3], [0, 0, 0, 1]), name
+
+
+def test_animation_matches_boolean_placement():
+    """The 4x4s reproduce place_radial / collar rotation exactly: transformed
+    local body centers land on the components() (assembled) body centers."""
+    theta = 25.0
+    bodies = animation(P)
+    comps = components(P, theta)
+    tf = animation_frame(0.0, {}, P, theta=theta)
+    for name in bodies:
+        if name == "rod_12mm":
+            continue  # animation rod carries an extra spin marker
+        got = _apply(np.asarray(tf[name]), bodies[name].val().Center())
+        want = comps[name].val().Center()
+        assert np.allclose(got, [want.x, want.y, want.z], atol=1e-6), name
+
+
+def test_animation_frame_integrates_lead():
+    """Playing at tilt theta, the rod advances 360*RPS deg/s and slides
+    lead(theta)*RPS mm/s relative to the cage, accumulating across frames."""
+    theta = 30.0
+    state: dict = {}
+    animation_frame(0.0, state, P, theta=theta)
+    T1 = np.asarray(animation_frame(0.1, state, P, theta=theta)["rod_12mm"])
+    T2 = np.asarray(animation_frame(0.1, state, P, theta=theta)["rod_12mm"])
+    dz = T2[2, 3] - T1[2, 3]
+    assert dz == pytest.approx(P.lead(theta) * ROD_RPS * 0.1, abs=1e-9)
+    # spin: rotation block advances by 360*RPS*dt degrees about z
+    ang1 = math.degrees(math.atan2(T1[1, 0], T1[0, 0]))
+    ang2 = math.degrees(math.atan2(T2[1, 0], T2[0, 0]))
+    assert (ang2 - ang1) % 360 == pytest.approx(360 * ROD_RPS * 0.1, abs=1e-6)
+    # paused (dt=0) leaves the state untouched
+    T3 = np.asarray(animation_frame(0.0, state, P, theta=theta)["rod_12mm"])
+    assert np.allclose(T3, T2)
+
+
+def test_travel_direction_satisfies_no_slip():
+    """Screw handedness: the rod's surface velocity at each bearing contact
+    (circumferential from the spin + axial from the travel) must lie along
+    that bearing's rolling direction — the tilted rims allow no sideslip."""
+    theta = 30.0
+    dt = 0.25
+    state: dict = {}
+    animation_frame(0.0, state, P, theta=theta)
+    z1 = animation_frame(dt, state, P, theta=theta)["rod_12mm"][2, 3]
+    z2 = animation_frame(dt, state, P, theta=theta)["rod_12mm"][2, 3]
+    omega = 2 * math.pi * ROD_RPS            # rad/s, CCW about +Z as rendered
+    v = np.array([0.0, 0.0, (z2 - z1) / dt])  # rod's axial velocity
+    for az in KNUCKLE_AZS:
+        M = _place_mat(az, theta)
+        axis = (M @ np.array([0, 1, 0, 0.0]))[:3]
+        contact = (M @ np.array([0, 0, P.r_rod, 1.0]))[:3]
+        center = (M @ np.array([0, 0, P.r_brg, 1.0]))[:3]
+        roll = np.cross(axis, contact - center)
+        surf = np.cross([0, 0, omega], contact) + v
+        slip = np.cross(surf, roll)           # 0 iff surf ∥ rolling direction
+        assert np.linalg.norm(slip) < 1e-6 * np.linalg.norm(surf) * np.linalg.norm(roll), (
+            f"az={az}: bearing sideslips — travel direction fights the tilt")

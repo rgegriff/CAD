@@ -37,8 +37,12 @@ def test_replica_envelope_and_features():
         (11, -16.593, 30.92 + p.min_external_wall - 0.3),
         (11.15 - p.min_external_wall + 0.3, -10.894, 35.32),
         (16, 23, 38),                          # rear column is solid
+        (12.9, 23, 38),                        # inner-arch wing band is solid
+        (12.9, 15, 38),                        # ...but ends before the holes
+        (0, 1.0, 36.3),                        # arch ball scoops below equator
     ]))
     assert list(inside) == [
         True, False, True, False, False, True, False,
         False, False, False, True, False, True, True, True,
+        True, False, False,
     ]

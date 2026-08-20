@@ -32,6 +32,10 @@ spring (preload); 3x M3x16 SHCS (split bolts); 3x M3x10 SHCS (retainer);
 2x M3x16 SHCS (foot, driven from inside the tube); 4x M3x8 (foot -> MGN12H).
 
 Preview:  cad viewer start   then   cad show rolling_ring_cvt
+          cad polyview rolling_ring_cvt --components   (per-body toggles,
+          assembled placement from components())
+          cad polyview rolling_ring_cvt --animate      (spinning rod, live
+          theta slider — kinematics from animation_frame())
 Export:   cad build rolling_ring_cvt
 """
 
@@ -41,6 +45,7 @@ import math
 from dataclasses import dataclass
 
 import cadquery as cq
+import numpy as np
 
 KNUCKLE_AZS = (90, 210, 330)  # slider knuckle at 90 (sprung), 210/330 fixed
 FIXED_AZS = (210, 330)
@@ -473,15 +478,19 @@ def build_foot(p: Params | None = None) -> cq.Workplane:
 
 # ------------------------------------------------------------- vitamins
 
-def bearing_vitamin(p: Params, az: float, theta: float = 0.0) -> cq.Workplane:
-    """623ZZ in place (solid disc — visual + clearance checks)."""
-    b = (
+def _bearing_local(p: Params) -> cq.Workplane:
+    """623ZZ in knuckle-local frame (solid disc, on the rod at r_brg)."""
+    return (
         cq.Workplane("XY").workplane(offset=-p.brg_w / 2)
         .circle(p.brg_od / 2).extrude(p.brg_w)
         .rotate((0, 0, 0), (1, 0, 0), -90)
         .translate((0, 0, p.r_brg))
     )
-    return place_radial(b, az, theta)
+
+
+def bearing_vitamin(p: Params, az: float, theta: float = 0.0) -> cq.Workplane:
+    """623ZZ in place (solid disc — visual + clearance checks)."""
+    return place_radial(_bearing_local(p), az, theta)
 
 
 def rod_vitamin(p: Params) -> cq.Workplane:
@@ -489,36 +498,133 @@ def rod_vitamin(p: Params) -> cq.Workplane:
 
 
 def collar_psi(p: Params, theta: float) -> float:
-    """Collar rotation (deg) that tracks knuckle tilt theta (deg)."""
+    """Collar rotation (deg) that tracks knuckle tilt theta (deg).
+
+    Positive theta swings the pins to (lever_e*sin(theta), r) in each
+    knuckle's azimuth frame — clockwise seen from +Z — so the collar
+    counter-rotates: psi and theta have opposite signs."""
     r_pin = (p.r_trun_end + p.pin_r1) / 2
-    return math.degrees(p.lever_e * math.sin(math.radians(theta)) / r_pin)
+    return -math.degrees(p.lever_e * math.sin(math.radians(theta)) / r_pin)
 
 
 # ------------------------------------------------------------- top level
 
-def build_assembly_objects(p: Params | None = None, theta: float = 25.0):
-    """(objects, names) for preview — assembled mechanism with vitamins."""
+def components(p: Params | None = None, theta: float = 25.0) -> dict:
+    """Each body in assembly position (plus vitamins), for previewing the
+    mechanism — the decomposition dict `cad polyview rolling_ring_cvt
+    --components` registers as toggleable structures. theta = demo tilt."""
     p = p or Params()
     psi = collar_psi(p, theta)
     knuckle = build_knuckle(p)
 
-    named = [
-        ("hub_upper", build_hub_upper(p)),
-        ("hub_lower", build_hub_lower(p)),
-    ]
+    named: dict = {
+        "hub_upper": build_hub_upper(p),
+        "hub_lower": build_hub_lower(p),
+    }
     for az in KNUCKLE_AZS:
-        named.append((f"knuckle_{az}", place_radial(knuckle, az, theta)))
-        named.append((f"623zz_{az}", bearing_vitamin(p, az, theta)))
-    named += [
-        ("collar", build_collar(p).rotate((0, 0, 0), (0, 0, 1), psi)),
-        ("retainer", build_retainer(p)),
-        ("slider", build_slider(p)),
-        ("foot", build_foot(p)),
-        ("rod_12mm", rod_vitamin(p)),
-    ]
-    names = [n for n, _ in named]
-    objs = [o for _, o in named]
-    return objs, names
+        named[f"knuckle_{az}"] = place_radial(knuckle, az, theta)
+        named[f"623zz_{az}"] = bearing_vitamin(p, az, theta)
+    named.update(
+        collar=build_collar(p).rotate((0, 0, 0), (0, 0, 1), psi),
+        retainer=build_retainer(p),
+        slider=build_slider(p),
+        foot=build_foot(p),
+        rod_12mm=rod_vitamin(p),
+    )
+    return named
+
+
+# ------------------------------------------------------------- animation
+# Contract for `cad polyview <part> --animate`: animation() gives each body in
+# its LOCAL frame (tessellated once, in the rebuild worker), and the window
+# re-poses them every frame with the rigid 4x4s from animation_frame() — the
+# steering motion never needs a re-solve.
+
+ROD_RPS = 0.5   # demo rod speed while playing, rev/s
+
+
+def _rz4(deg: float) -> np.ndarray:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.array([
+        [c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.0]])
+
+
+def _rx4(deg: float) -> np.ndarray:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.array([
+        [1, 0, 0, 0], [0, c, -s, 0], [0, s, c, 0], [0, 0, 0, 1.0]])
+
+
+def _tz4(dz: float) -> np.ndarray:
+    t = np.eye(4)
+    t[2, 3] = dz
+    return t
+
+
+def _place_mat(az: float, theta: float) -> np.ndarray:
+    """The place_radial() transform as a matrix."""
+    return _rz4(az - 90) @ _rx4(-90) @ _rz4(theta)
+
+
+def animation(p: Params | None = None) -> dict:
+    """Local-frame bodies for the animated preview, keyed like components().
+
+    The knuckles/bearings stay in the knuckle-local frame (steering axis +Z)
+    so their placement lives entirely in animation_frame(); the rod grows a
+    marker pin near its top end so spin reads on a smooth cylinder."""
+    p = p or Params()
+    knuckle = build_knuckle(p)
+    brg = _bearing_local(p)
+    bodies: dict = {
+        "hub_upper": build_hub_upper(p),
+        "hub_lower": build_hub_lower(p),
+    }
+    for az in KNUCKLE_AZS:
+        bodies[f"knuckle_{az}"] = knuckle
+        bodies[f"623zz_{az}"] = brg
+    bodies.update(
+        collar=build_collar(p),
+        retainer=build_retainer(p),
+        slider=build_slider(p),
+        foot=build_foot(p),
+        rod_12mm=rod_vitamin(p).union(
+            _radial_cyl(3.0, 0.0, p.r_rod + 5.0, 0, z_off=65.0)),
+    )
+    return bodies
+
+
+def animation_controls(p: Params | None = None) -> dict:
+    """Slider specs: name -> (lo, hi, default)."""
+    p = p or Params()
+    return {"theta": (-p.max_theta, p.max_theta, 25.0)}
+
+
+def animation_frame(dt: float, state: dict, p: Params | None = None, *,
+                    theta: float = 25.0) -> dict[str, np.ndarray]:
+    """Advance the mechanism by dt seconds; return name -> world 4x4 for
+    every animation() body.
+
+    Pass the same state dict every call — it carries the integrated rod
+    phase and slide (dt=0 re-poses at the current tilt without advancing).
+    The cage stays put and the rod both spins and slides through it: the
+    same relative motion as the real mechanism's fixed rod and traveling
+    cage, but it keeps the subject centered in the window."""
+    p = p or Params()
+    state["phi"] = (state.get("phi", 0.0) + 360.0 * ROD_RPS * dt) % 360.0
+    # +z for +theta under CCW spin — the sign the bearings' no-slip
+    # constraint demands (test_travel_direction_satisfies_no_slip)
+    z = state.get("z", 0.0) + p.lead(theta) * ROD_RPS * dt
+    state["z"] = (z + 20.0) % 40.0 - 20.0   # only the marker betrays the wrap
+
+    eye = np.eye(4)
+    tf = {n: eye for n in ("hub_upper", "hub_lower", "retainer", "slider", "foot")}
+    for az in KNUCKLE_AZS:
+        m = _place_mat(az, theta)
+        tf[f"knuckle_{az}"] = m
+        tf[f"623zz_{az}"] = m
+    tf["collar"] = _rz4(collar_psi(p, theta))
+    tf["rod_12mm"] = _tz4(state["z"]) @ _rz4(state["phi"])
+    return tf
 
 
 def build(p: Params | None = None) -> cq.Workplane:
@@ -555,10 +661,10 @@ def show(theta: float = 25.0):
     """Assembled preview in the OCP viewer (theta = demo steering tilt)."""
     from cadlib import preview
 
-    objs, names = build_assembly_objects(Params(), theta)
     p = Params()
+    comps = components(p, theta)
     print(
         f"theta={theta:.0f} deg -> lead={p.lead(theta):.1f} mm/rev, "
         f"collar psi={collar_psi(p, theta):.2f} deg"
     )
-    preview.show(*objs, names=names)
+    preview.show(*comps.values(), names=list(comps))
