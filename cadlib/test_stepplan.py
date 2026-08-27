@@ -115,3 +115,76 @@ def test_walk_preorder():
     root = plan(SIMPLE)
     kinds = [n.kind for n in walk(root)]
     assert kinds[0] == "root" and "operand" in kinds
+
+
+def test_loop_rebinding_collapses_to_one_node():
+    root = plan("""
+        def build():
+            k = post()
+            for piece in pieces:
+                k = k.union(piece)
+            return k
+    """)
+    loops = [n for n in walk(root) if n.kind == "loop"]
+    assert len(loops) == 1
+    assert (loops[0].name, loops[0].op) == ("k", "union")
+    # statically zero iterations; runtime appends kind="iter" children
+    assert loops[0].children == []
+
+
+def test_both_if_arms_are_planned():
+    root = plan("""
+        def build():
+            body = post()
+            if flag:
+                body = body.cut(a())
+            else:
+                body = body.cut(b())
+            return body
+    """)
+    cuts = [n for n in walk(root) if n.op == "cut"]
+    assert len(cuts) == 2      # runtime greys the arm that never ran
+
+
+def test_no_accumulator_falls_back_to_flat_list():
+    root = plan("""
+        def build():
+            a = mk1()
+            b = mk2()
+            return union(a, b)
+    """)
+    assert all(c.kind in ("operand", "call", "step") for c in root.children)
+    assert [c.name for c in root.children][:2] == ["a", "b"]
+
+
+def test_private_helper_collapses_to_leaf():
+    root = plan("""
+        def build():
+            axle = _vcyl(4.0, 1, 2, 0, 10)
+            body = post()
+            body = body.cut(axle)
+            return body
+    """)
+    axle = [n for n in walk(root) if n.name == "axle"][0]
+    assert axle.kind == "operand" and axle.callee is None
+    assert axle.children == []
+
+
+def test_public_helper_is_expandable_call():
+    root = plan("""
+        def build():
+            body = build_post(post_params)
+            return body
+    """)
+    call = [n for n in walk(root) if n.kind == "call"][0]
+    assert call.callee == "build_post"
+
+
+def test_inline_private_call_becomes_named_leaf():
+    root = plan("""
+        def build():
+            body = post()
+            return body.cut(_hole(3))
+    """)
+    ret = [n for n in walk(root) if n.name == "return"][0]
+    assert [c.name for c in ret.children] == ["_hole"]

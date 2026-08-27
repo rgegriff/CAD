@@ -86,29 +86,112 @@ def _chain_info(value: ast.expr) -> tuple[list[str], str | None]:
     return (full[1:] if full else full), None
 
 
-def _flatten(body: list[ast.stmt]) -> list[ast.stmt]:
-    """Statements in source order, recursing into for/while/if/try bodies.
+def _flatten(body: list[ast.stmt], in_loop: bool = False) -> list[tuple[ast.stmt, bool]]:
+    """(statement, in_loop) pairs in source order, recursing into
+    for/while/if/try bodies. `if`/`try` arms interleave at the same level as
+    everything else — they run in source order, whichever arm is taken.
 
     A statement lexically inside a loop appears once here no matter how many
     times it runs — which is exactly what makes a rebinding inside a `for`
     collapse to one node, for free, instead of needing a separate rule.
+    `in_loop` tags it so the caller can mark it `kind="loop"` instead of
+    `kind="step"`. A loop's own `orelse` (the rare `for...else`) runs at most
+    once, so it is not itself "in" the loop.
     """
-    out: list[ast.stmt] = []
+    out: list[tuple[ast.stmt, bool]] = []
     for stmt in body:
-        out.append(stmt)
+        out.append((stmt, in_loop))
         if isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
-            out.extend(_flatten(stmt.body))
-            out.extend(_flatten(stmt.orelse))
+            out.extend(_flatten(stmt.body, True))
+            out.extend(_flatten(stmt.orelse, in_loop))
         elif isinstance(stmt, ast.If):
-            out.extend(_flatten(stmt.body))
-            out.extend(_flatten(stmt.orelse))
+            out.extend(_flatten(stmt.body, in_loop))
+            out.extend(_flatten(stmt.orelse, in_loop))
         elif isinstance(stmt, ast.Try):
-            out.extend(_flatten(stmt.body))
+            out.extend(_flatten(stmt.body, in_loop))
             for handler in stmt.handlers:
-                out.extend(_flatten(handler.body))
-            out.extend(_flatten(stmt.orelse))
-            out.extend(_flatten(stmt.finalbody))
+                out.extend(_flatten(handler.body, in_loop))
+            out.extend(_flatten(stmt.orelse, in_loop))
+            out.extend(_flatten(stmt.finalbody, in_loop))
     return out
+
+
+def _bare_callee(value: ast.expr) -> str | None:
+    """The function name if `value` is exactly `name(...)` — a call with no
+    fluent chain layered on top — else `None`.
+
+    This is what distinguishes a factory/helper invocation (`_vcyl(...)`,
+    `build_post(...)`) from a chain hanging off a fresh construction
+    (`cq.Workplane(...).circle(...)`): the latter's outer call has an
+    `ast.Attribute` func, never a bare `ast.Name`.
+    """
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+        return value.func.id
+    return None
+
+
+def _is_private_bare_call(value: ast.expr) -> bool:
+    """True when `value` is collapsed to a private-helper leaf — a bare call
+    whose callee starts with `_`. Such a node has no children: not the
+    def-use nesting phases below (nothing to nest — collapse means leaf),
+    and not the inline-call synthesis below either."""
+    callee = _bare_callee(value)
+    return callee is not None and callee.startswith("_")
+
+
+def _spine_calls(expr: ast.expr) -> list[ast.Call]:
+    """The `ast.Call` nodes making up `expr`'s own fluent chain, plus its
+    base call if the chain hangs off one — the parts `_chain_info`/
+    `_bare_callee` already account for, so `_inline_private_calls` doesn't
+    re-report them as if they were embedded arguments."""
+    calls: list[ast.Call] = []
+    while isinstance(expr, ast.Call):
+        calls.append(expr)
+        if isinstance(expr.func, ast.Attribute):
+            expr = expr.func.value
+        else:
+            break
+    return calls
+
+
+def _inline_private_calls(value: ast.expr) -> list[tuple[str, ast.Call]]:
+    """(callee, call) for each private bare call embedded as an inline
+    argument — e.g. `_hole(3)` in `body.cut(_hole(3))` — found anywhere in
+    `value` except at the spine positions, since those are a different
+    node's own call, not an operand of it."""
+    spine_ids = {id(c) for c in _spine_calls(value)}
+    found: list[tuple[str, ast.Call]] = []
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if (
+                isinstance(child, ast.Call)
+                and id(child) not in spine_ids
+                and isinstance(child.func, ast.Name)
+                and child.func.id.startswith("_")
+            ):
+                found.append((child.func.id, child))
+            visit(child)
+
+    visit(value)
+    return found
+
+
+def _inline_children(value: ast.expr, file: str) -> list[StepNode]:
+    """Synthesized leaf nodes for private calls inline in `value`'s
+    arguments. There is no assignment statement to hang a node off, so a
+    node is invented at the call site — collapsed to a leaf, same as a named
+    private-helper assignment would be."""
+    return [
+        StepNode(
+            name=callee,
+            kind="operand",
+            file=file,
+            lineno=call.lineno,
+            end_lineno=call.end_lineno or call.lineno,
+        )
+        for callee, call in _inline_private_calls(value)
+    ]
 
 
 def _find_function(tree: ast.Module, func: str) -> ast.FunctionDef:
@@ -158,13 +241,19 @@ def _find_accumulator(stmts: list[ast.stmt]) -> tuple[str | None, ast.Return | N
 def _classify_accumulator_assign(
     name: str, value: ast.expr
 ) -> tuple[str, str | None, list[str], str | None]:
-    """(kind, op, chain, callee) for an assignment to the accumulator."""
-    if (
-        isinstance(value, ast.Call)
-        and isinstance(value.func, ast.Name)
-        and not _is_self_op(name, value)
-    ):
-        return "call", None, [], value.func.id
+    """(kind, op, chain, callee) for an assignment to the accumulator.
+
+    A bare call (`body = post()`) reads the callee at the call site: an
+    underscore prefix collapses it to an operand leaf, same as any other
+    private helper; otherwise it's a `call`, expandable later. A fluent
+    chain (`body = body.cut(x)`, or a chain that resets the trunk without
+    referencing it) is a `step`.
+    """
+    callee = _bare_callee(value)
+    if callee is not None and not _is_self_op(name, value):
+        if callee.startswith("_"):
+            return "operand", None, [], None
+        return "call", None, [], callee
     full = _chain_methods(value)
     op = full[-1] if full else None
     return "step", op, full[:-1], None
@@ -186,14 +275,14 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
         end_lineno=fn.end_lineno or fn.lineno,
     )
 
-    stmts = _flatten(fn.body)
-    accumulator, _ = _find_accumulator(stmts)
+    flat = _flatten(fn.body)
+    accumulator, _ = _find_accumulator([stmt for stmt, _ in flat])
 
     top_level: list[tuple[StepNode, ast.expr]] = []
     operand_defs: dict[str, tuple[StepNode, ast.expr]] = {}
     operand_order: list[str] = []
 
-    for stmt in stmts:
+    for stmt, in_loop in flat:
         if (
             isinstance(stmt, ast.Assign)
             and len(stmt.targets) == 1
@@ -204,6 +293,8 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
             end_lineno = stmt.end_lineno or stmt.lineno
             if accumulator is not None and name == accumulator:
                 kind, op, chain, callee = _classify_accumulator_assign(name, value)
+                if in_loop and kind == "step":
+                    kind = "loop"
                 node = StepNode(
                     name=name,
                     op=op,
@@ -215,10 +306,18 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
                     callee=callee,
                 )
             else:
-                chain, callee = _chain_info(value)
+                bare = _bare_callee(value)
+                if bare is not None:
+                    if bare.startswith("_"):
+                        kind, chain, callee = "operand", [], None
+                    else:
+                        kind, chain, callee = "call", [], bare
+                else:
+                    chain, callee = _chain_info(value)
+                    kind = "operand"
                 node = StepNode(
                     name=name,
-                    kind="operand",
+                    kind=kind,
                     file=file,
                     lineno=stmt.lineno,
                     end_lineno=end_lineno,
@@ -227,6 +326,8 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
                 )
                 operand_defs[name] = (node, value)
                 operand_order.append(name)
+            if not _is_private_bare_call(value):
+                node.children = _inline_children(value, file)
             top_level.append((node, value))
 
         elif isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call):
@@ -240,7 +341,17 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
                 end_lineno=stmt.end_lineno or stmt.lineno,
                 chain=full[:-1],
             )
+            if not _is_private_bare_call(stmt.value):
+                node.children = _inline_children(stmt.value, file)
             top_level.append((node, stmt.value))
+
+    if accumulator is None:
+        # Fallback: no name is ever rebound from an operation on itself, and
+        # the return value isn't a bare name either — there's no trunk to
+        # nest anything under, so every assignment (plus a `return` step, if
+        # its value is a call) stays a flat, chronological root child.
+        root.children = [node for node, _ in top_level]
+        return root
 
     attached_names: set[str] = set()
     attached_nodes: set[int] = set()
@@ -270,7 +381,7 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
     # Phase 2: attach whichever operands remain unclaimed to the first
     # trunk step/call whose own expression consumes them.
     for node, value in top_level:
-        if node.kind not in ("step", "call"):
+        if node.kind not in ("step", "call", "loop"):
             continue
         consumed = _names_in(value)
         for name in operand_order:
