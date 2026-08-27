@@ -81,6 +81,20 @@ def test_operand_defuse_chain_nests():
     assert [c.name for c in band.children] == ["cyl"]
 
 
+def test_orphaned_operand_chain_still_nests():
+    root = plan("""
+        def build():
+            body = post()
+            cyl = mk()
+            band = box().cut(cyl)
+            return body
+    """)
+    assert not any(n.name == "cyl" for n in root.children)
+    (band,) = [n for n in root.children if n.name == "band"]
+    assert band.kind == "operand"
+    assert [c.name for c in band.children] == ["cyl"]
+
+
 def test_return_expression_with_ops_is_a_step():
     root = plan("""
         def build():

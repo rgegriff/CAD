@@ -245,22 +245,37 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
     attached_names: set[str] = set()
     attached_nodes: set[int] = set()
 
-    def attach(name: str, parent: StepNode) -> None:
-        node, value = operand_defs[name]
+    def claim(name: str, parent: StepNode) -> None:
+        node, _ = operand_defs[name]
         parent.children.append(node)
         attached_names.add(name)
         attached_nodes.add(id(node))
-        for other in operand_order:
-            if other not in attached_names and other in _names_in(value):
-                attach(other, node)
 
+    # Phase 1: operand-to-operand def-use nesting, independent of whether any
+    # trunk step ever consumes the outer operand. An operand's own expression
+    # may reference another operand regardless of what happens to it later —
+    # `band = box().cut(cyl)` nests `cyl` under `band` even if `band` itself
+    # is never assigned back onto the accumulator. `operand_order` is
+    # definition order, which is also dependency order (a name can only
+    # reference operands already defined), so one forward pass is enough:
+    # each operand claims its own unclaimed dependencies before anything
+    # later gets a chance to claim them out from under it.
+    for name in operand_order:
+        _, value = operand_defs[name]
+        consumed = _names_in(value)
+        for other in operand_order:
+            if other != name and other not in attached_names and other in consumed:
+                claim(other, operand_defs[name][0])
+
+    # Phase 2: attach whichever operands remain unclaimed to the first
+    # trunk step/call whose own expression consumes them.
     for node, value in top_level:
         if node.kind not in ("step", "call"):
             continue
         consumed = _names_in(value)
         for name in operand_order:
             if name not in attached_names and name in consumed:
-                attach(name, node)
+                claim(name, node)
 
     root.children = [node for node, _ in top_level if id(node) not in attached_nodes]
     return root
