@@ -188,3 +188,30 @@ def test_inline_private_call_becomes_named_leaf():
     """)
     ret = [n for n in walk(root) if n.name == "return"][0]
     assert [c.name for c in ret.children] == ["_hole"]
+
+
+def test_loop_with_inline_private_call_stays_childless():
+    root = plan("""
+        def build():
+            k = post()
+            for i in range(3):
+                k = k.union(_mk(1).translate((dx, 0, 0)))
+            return k
+    """)
+    loops = [n for n in walk(root) if n.kind == "loop"]
+    assert len(loops) == 1
+    assert loops[0].children == []
+
+
+def test_operand_consumed_only_by_loop_floats_to_root():
+    root = plan("""
+        def build():
+            k = post()
+            extra = mk()
+            for piece in pieces:
+                k = k.union(extra)
+            return k
+    """)
+    loops = [n for n in walk(root) if n.kind == "loop"]
+    assert loops[0].children == []
+    assert any(n.name == "extra" for n in root.children)

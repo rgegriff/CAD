@@ -326,7 +326,7 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
                 )
                 operand_defs[name] = (node, value)
                 operand_order.append(name)
-            if not _is_private_bare_call(value):
+            if kind != "loop" and not _is_private_bare_call(value):
                 node.children = _inline_children(value, file)
             top_level.append((node, value))
 
@@ -381,7 +381,11 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
     # Phase 2: attach whichever operands remain unclaimed to the first
     # trunk step/call whose own expression consumes them.
     for node, value in top_level:
-        if node.kind not in ("step", "call", "loop"):
+        # A loop node's expression is planned once but runs N times, so a
+        # named operand it consumes isn't reliably "this step's own" the
+        # way a plain step's is -- leave it unclaimed; it floats to the
+        # root instead of inventing a new nesting place for it.
+        if node.kind not in ("step", "call"):
             continue
         consumed = _names_in(value)
         for name in operand_order:
