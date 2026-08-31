@@ -160,3 +160,119 @@ def test_depth_zero_keeps_call_as_leaf(tmp_path):
     res = capture_module(load_fixture(tmp_path, source=TWO_LEVEL, name="fix4"), depth=0)
     (call,) = [n for n in walk(res.root) if n.kind == "call"]
     assert call.children == [] and call.shape is not None
+
+
+LOOP_CALL = """
+import cadquery as cq
+
+def pedestal(size):
+    return cq.Workplane("XY").box(size, size, size)
+
+def build(p=None):
+    body = cq.Workplane("XY").box(1, 1, 1)
+    for size in (2.0, 4.0, 8.0):
+        body = pedestal(size)
+    return body
+"""
+
+
+def test_repeated_call_from_one_site_binds_last_invocation(tmp_path):
+    res = capture_module(load_fixture(tmp_path, source=LOOP_CALL, name="fixloop"))
+    (call,) = [n for n in walk(res.root) if n.kind == "call" and n.callee == "pedestal"]
+    assert call.shape is not None
+    assert call.shape.val().Volume() == pytest.approx(8.0 ** 3)
+    (inner_return,) = [n for n in walk(call) if n.kind == "step" and n.name == "return"]
+    assert inner_return.shape is not None
+    assert inner_return.shape.val().Volume() == pytest.approx(8.0 ** 3)
+
+
+HELPER1_SRC = """import cadquery as cq
+
+
+def make_widget(size):
+    widget = cq.Workplane("XY").box(size, size, size)
+    widget = widget.union(cq.Workplane("XY").box(1, 1, 1))
+    return widget
+"""
+
+MAIN1_SRC = """import cadquery as cq
+from helper1_xfile import make_widget
+
+
+def build(p=None):
+    widget = cq.Workplane("XY").box(9, 9, 9)
+    body = make_widget(3.0)
+    body = body.union(widget)
+    return body
+"""
+
+
+def test_cross_module_operand_binds_to_its_own_file(tmp_path):
+    (tmp_path / "helper1_xfile.py").write_text(textwrap.dedent(HELPER1_SRC))
+    sys.path.insert(0, str(tmp_path))
+    try:
+        res = capture_module(load_fixture(tmp_path, source=MAIN1_SRC, name="main1_xfile"))
+    finally:
+        sys.path.remove(str(tmp_path))
+    widget_nodes = [n for n in walk(res.root) if n.name == "widget" and n.file == res.root.file]
+    assert len(widget_nodes) == 1
+    assert widget_nodes[0].shape is not None
+
+
+HELPER2_SRC = """import cadquery as cq
+
+
+def make_frame(size):
+    frame = cq.Workplane("XY").box(size, size, size)
+
+
+
+    frame = frame.union(
+        cq.Workplane("XY").box(1, 1, 1))
+    return frame
+"""
+
+MAIN2_SRC = """import cadquery as cq
+from helper2_xfile import make_frame
+
+
+def build(p=None):
+    ignored = 1
+    other = 2
+    body = make_frame(5.0)
+    raise RuntimeError("boom")
+"""
+
+
+def test_error_in_build_attaches_to_builds_own_file(tmp_path):
+    (tmp_path / "helper2_xfile.py").write_text(textwrap.dedent(HELPER2_SRC))
+    sys.path.insert(0, str(tmp_path))
+    try:
+        res = capture_module(load_fixture(tmp_path, source=MAIN2_SRC, name="main2_xfile"))
+    finally:
+        sys.path.remove(str(tmp_path))
+    assert res.error is not None and "boom" in res.error
+    hit = [n for n in walk(res.root) if n.error is not None]
+    assert hit and all(n.file == res.root.file for n in hit)
+
+
+DATACLASS_CALL = """
+import cadquery as cq
+from dataclasses import dataclass, replace
+
+@dataclass
+class Params:
+    size: float = 1.0
+
+def build(p=None):
+    params = replace(Params(), size=2.0)
+    body = cq.Workplane("XY").box(params.size, params.size, params.size)
+    return body
+"""
+
+
+def test_stdlib_helper_call_stays_a_leaf(tmp_path):
+    res = capture_module(load_fixture(tmp_path, source=DATACLASS_CALL, name="fix_dc"))
+    (call,) = [n for n in walk(res.root) if n.kind == "call" and n.callee == "replace"]
+    assert call.children == []
+    assert not any("dataclasses.py" in (n.file or "") for n in walk(res.root))

@@ -17,20 +17,36 @@ public helper invocations like `body = build_post(post)` -- into subtrees,
 `depth` levels deep. A `call` node's callee is resolved by its call-site
 name in `mod`'s own namespace (`getattr(mod, name, None)`, which is what
 makes an alias or a cross-module import read the same as a same-module
-helper); the resolved function is planned from its *own* module's source
-(so its node linenos land on real file lines, not ones relative to an
-isolated `inspect.getsource(fn)` snippet) and its plan's children hang off
-the call node. A callee that doesn't resolve to a function with
-retrievable source is left as a leaf -- never an error. `depth=0` disables
-expansion entirely.
+helper) -- at every depth: a helper's own calls resolve against `mod`'s
+namespace too, not the helper's own module's, so a cross-module helper
+whose internal calls aren't also visible from `mod` won't expand past its
+own level (deferred, not a correctness bug -- resolution failure is
+always a safe leaf). The resolved function is planned from its *own*
+module's source (so its node linenos land on real file lines, not ones
+relative to an isolated `inspect.getsource(fn)` snippet) and its plan's
+children hang off the call node. A callee is left as a leaf -- never an
+error -- when it doesn't resolve to a plain function, its source isn't
+retrievable, or its file falls outside the top part module's own package
+directory (`Path(mod.__file__).parent`, checked in `_under_part_package`):
+that last check is what stops an innocuous stdlib/third-party call (e.g.
+`dataclasses.replace`) from pulling an unrelated file into
+`planned_files` and having `_run_traced` trace it for the rest of the
+capture, which would break the scoped-tracing overhead guarantee.
+`depth=0` disables expansion entirely.
 
 Binding an expanded subtree's frames matches its own `(file, func_line)`,
 restricted to the invocation whose `call_site` falls inside the call
-node's own statement span. When a helper is called more than once from
-that one call site -- inside a loop -- v1 binds only the LAST invocation;
-earlier calls' shapes are simply not captured for that subtree. This is a
-known limitation, not a bug: distinguishing "which loop iteration" would
-need per-iteration call-site tracking depth expansion doesn't have yet.
+node's own statement span, *and* to nodes in that same file -- absolute
+line numbers are only unique within one file, so once a subtree from a
+different file is hanging off the tree, matching by line alone (without
+also checking `file`) can silently bind a caller's own value onto a
+same-named, coincidentally-overlapping node in the callee's file instead
+of the caller's own (or attach an error to the wrong file's node). When a
+helper is called more than once from that one call site -- inside a loop
+-- v1 binds only the LAST invocation; earlier calls' shapes are simply
+not captured for that subtree. This is a known limitation, not a bug:
+distinguishing "which loop iteration" would need per-iteration call-site
+tracking depth expansion doesn't have yet.
 
 Like the rest of `cadlib`, this module must stay importable without pulling
 in cadquery (see `cadlib/__init__.py`'s docstring): cadquery is imported
@@ -43,6 +59,7 @@ import inspect
 import sys
 import traceback
 from dataclasses import dataclass
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -183,15 +200,26 @@ def _run_traced(
     return result, frames, error, error_trace
 
 
-def _deepest_containing(root: StepNode, line: int) -> StepNode | None:
-    """The most specific plan node whose [lineno, end_lineno] contains `line`.
+def _deepest_containing(root: StepNode, line: int, file: str) -> StepNode | None:
+    """The most specific plan node in `file` whose [lineno, end_lineno]
+    contains `line`.
 
     Used both as the "no exact node found" fallback for a stray change and
     to place an error: search the whole tree rather than one lexical path,
     since a node's children are attached by value dependency (stepplan's
     operand nesting), not necessarily by source-line containment.
+
+    `file` is required, not optional: once depth expansion can hang a
+    different file's nodes off `root`'s own tree, absolute line numbers are
+    only unique *within* one file -- two files' nodes can share a lineno
+    span by pure coincidence. `line` always names a position in one
+    specific file (the function whose frame produced it), so candidates
+    from any other file must never be considered, no matter how narrow
+    their span.
     """
-    candidates = [n for n in walk(root) if n.lineno <= line <= n.end_lineno]
+    candidates = [
+        n for n in walk(root) if n.file == file and n.lineno <= line <= n.end_lineno
+    ]
     if not candidates:
         return None
     return min(candidates, key=lambda n: n.end_lineno - n.lineno)
@@ -212,7 +240,12 @@ def _bind_frames(
     key `_run_traced` records -- so only frames belonging to `node`'s own
     function are consulted; a frame for any other function traced along
     the way (a public helper with no plan yet at this depth, a private
-    one) is skipped outright, not counted as unmatched.
+    one) is skipped outright, not counted as unmatched. `target_key[0]`
+    (that function's own file) also scopes every node lookup below --
+    candidates and the stray-change fallback alike -- to nodes from that
+    same file, since `node`'s subtree can otherwise hold a mix of files
+    once a `call` node has been expanded, and two files' nodes can share a
+    name and an overlapping lineno span by pure coincidence.
 
     `call_span` is `None` for `build` itself, which `capture_module` only
     ever invokes once here, so every matching frame is consulted. For an
@@ -232,12 +265,22 @@ def _bind_frames(
         ]
         matches = matches[-1:]
 
+    target_file = target_key[0]
     unmatched = 0
     for rec in matches:
         for line, changes in rec["changes"]:
             for name, ref in changes.items():
+                # `n.file == target_file` matters as soon as any subtree is
+                # expanded: two different files' nodes can share a name and
+                # an overlapping lineno span purely by coincidence, and a
+                # frame's changes only ever describe positions in its own
+                # file. Without this, a caller's own rebinding can silently
+                # bind onto a same-named node in a callee's (different)
+                # file instead of its own -- see the module docstring.
                 candidates = [
-                    n for n in walk(node) if n.name == name and n.lineno <= line <= n.end_lineno
+                    n
+                    for n in walk(node)
+                    if n.file == target_file and n.name == name and n.lineno <= line <= n.end_lineno
                 ]
                 if candidates:
                     target_node = min(candidates, key=lambda n: n.end_lineno - n.lineno)
@@ -256,7 +299,7 @@ def _bind_frames(
                         target_node.shape = ref  # last write wins
                 else:
                     unmatched += 1
-                    fallback = _deepest_containing(node, line)
+                    fallback = _deepest_containing(node, line, file=target_file)
                     if fallback is not None and fallback.shape is None:
                         fallback.shape = ref
 
@@ -274,12 +317,31 @@ def _bind(root: StepNode, frames: list[dict[str, Any]]) -> int:
     return _bind_frames(root, (root.file, root.lineno), frames)
 
 
-def _plan_callee(fn: Any) -> StepNode | None:
+def _under_part_package(file: str, base_dir: Path) -> bool:
+    """True if `file` lives under `base_dir` (the top part module's own
+    package directory), never for stdlib/third-party/venv code.
+
+    Depth expansion adds a callee's file to `planned_files`, so
+    `_run_traced` traces it -- the 1.1x overhead guarantee only holds
+    because that set stays scoped to the part's own package. Without this
+    check, an innocuous-looking call like `replace(...)` (from
+    `dataclasses.replace`) would pull `dataclasses.py` itself into
+    `planned_files` and trace every future call into it for the rest of
+    this capture.
+    """
+    try:
+        return Path(file).resolve().is_relative_to(base_dir)
+    except (OSError, ValueError):
+        return False
+
+
+def _plan_callee(fn: Any, base_dir: Path) -> StepNode | None:
     """Plan a resolved callee's own body, for hanging off its `call` node.
 
-    Returns `None` on any resolution failure -- not a plain function, or
-    its source isn't retrievable -- so the caller can leave the `call`
-    node as a leaf. This never raises.
+    Returns `None` on any resolution failure -- not a plain function, its
+    source isn't retrievable, or it lives outside `base_dir` (see
+    `_under_part_package`) -- so the caller can leave the `call` node as a
+    leaf. This never raises.
 
     Parses the callee's *whole module* rather than the isolated
     `inspect.getsource(fn)` block: a lone function's source starts
@@ -298,6 +360,8 @@ def _plan_callee(fn: Any) -> StepNode | None:
         if module is None or getattr(module, "__file__", None) is None:
             return None
         file = module.__file__
+        if not _under_part_package(file, base_dir):
+            return None
         source = inspect.getsource(module)
     except (OSError, TypeError):
         return None
@@ -310,6 +374,7 @@ def _plan_callee(fn: Any) -> StepNode | None:
 def _expand_calls(
     node: StepNode,
     mod: ModuleType,
+    base_dir: Path,
     planned_files: set[str],
     depth: int,
     bindings: list[tuple[StepNode, tuple[str, int], tuple[int, int]]],
@@ -318,13 +383,21 @@ def _expand_calls(
 
     A `call` node's callee is resolved by name in `mod`'s namespace --
     `getattr(mod, node.callee, None)` -- since the call-site name is the
-    only one available statically (see the module docstring). Successful
-    expansion hangs the callee's own plan children off the call node,
-    adds its file to `planned_files` so `_run_traced` will trace it, and
-    recurses one level shallower into the newly attached children -- a
-    helper calling another public helper expands too, up to `depth`.
-    Resolution failure leaves the node untouched (a leaf) and recursion
-    continues into whatever children it already has, at the same depth.
+    only one available statically (see the module docstring). This holds
+    at every depth, not just the top level: a helper's own calls are
+    still looked up in `mod`'s namespace, not the helper's own module's --
+    so a cross-module helper whose internal calls aren't also visible
+    from `mod` simply won't expand past its own level. Deferred, not a
+    correctness bug (resolution failure is always a safe leaf).
+
+    Successful expansion hangs the callee's own plan children off the
+    call node, adds its file to `planned_files` so `_run_traced` will
+    trace it, and recurses one level shallower into the newly attached
+    children -- a helper calling another public helper expands too, up
+    to `depth`. Resolution failure -- including a callee outside
+    `base_dir`, see `_plan_callee`/`_under_part_package` -- leaves the
+    node untouched (a leaf) and recursion continues into whatever
+    children it already has, at the same depth.
 
     For each successful expansion, appends `(call_node, target_key,
     call_span)` to `bindings` -- the inputs `_bind_frames` needs to bind
@@ -335,16 +408,16 @@ def _expand_calls(
     for child in node.children:
         sub_root = None
         if child.kind == "call" and child.callee is not None:
-            sub_root = _plan_callee(getattr(mod, child.callee, None))
+            sub_root = _plan_callee(getattr(mod, child.callee, None), base_dir)
         if sub_root is not None:
             planned_files.add(sub_root.file)
             child.children = child.children + sub_root.children
             bindings.append(
                 (child, (sub_root.file, sub_root.lineno), (child.lineno, child.end_lineno))
             )
-            _expand_calls(child, mod, planned_files, depth - 1, bindings)
+            _expand_calls(child, mod, base_dir, planned_files, depth - 1, bindings)
         else:
-            _expand_calls(child, mod, planned_files, depth, bindings)
+            _expand_calls(child, mod, base_dir, planned_files, depth, bindings)
 
 
 def capture_module(mod: ModuleType, depth: int = 1) -> CaptureResult:
@@ -358,9 +431,10 @@ def capture_module(mod: ModuleType, depth: int = 1) -> CaptureResult:
     file = mod.__file__
     root = plan_function(src, file=file, func="build")
     planned_files = {file}
+    base_dir = Path(file).resolve().parent
 
     bindings: list[tuple[StepNode, tuple[str, int], tuple[int, int]]] = []
-    _expand_calls(root, mod, planned_files, depth, bindings)
+    _expand_calls(root, mod, base_dir, planned_files, depth, bindings)
 
     _, frames, error, error_trace = _run_traced(mod.build, planned_files)
     unmatched = _bind(root, frames)
@@ -370,7 +444,7 @@ def capture_module(mod: ModuleType, depth: int = 1) -> CaptureResult:
     if error is not None:
         target_key = (root.file, root.lineno)
         line = next((ln for f, ln, fl in error_trace if (f, fl) == target_key), None)
-        node = _deepest_containing(root, line) if line is not None else None
+        node = _deepest_containing(root, line, file=root.file) if line is not None else None
         (node or root).error = error
 
     return CaptureResult(root=root, unmatched=unmatched, error=error)
