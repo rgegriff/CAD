@@ -40,6 +40,9 @@ in `references/`.
                                      # every wire OCCT-preflighted
     cad whatis [part]                # explain the face selected in polyview:
                                      # part-vs-reference stacks + a verdict
+    cad steps <part>              # feature tree of the build: every named
+                                  # cutter/intermediate, toggleable in
+                                  # polyview --steps, with source lines
     python tools/sections.py z 35.32 -v   # loop survey at a station (Gen7)
 
 `cad holes` output is paste-ready Python — hole tables are generated, not

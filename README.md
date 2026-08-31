@@ -20,6 +20,8 @@ cad show <part>          # preview in the OCP CAD Viewer
 cad build [parts...]     # export to build/  (--formats step stl 3mf dxf)
 cad new <part>           # scaffold a new part
 cad watch <part>         # re-run a part's preview on every save
+cad steps <part>         # feature tree of build(): named intermediates,
+                         # source lines (--json; polyview --steps renders it)
 cad viewer start|stop|status   # manage the OCP CAD Viewer (--port, default 3939)
 ```
 
