@@ -370,6 +370,19 @@ def cmd_whatis(args) -> int:
     return 0
 
 
+def cmd_steps(args) -> int:
+    from cadlib import steps
+
+    res = steps.capture(args.name, depth=args.depth)
+    if args.json:
+        import json
+
+        print(json.dumps(steps.to_json(res), indent=1))
+    else:
+        print(steps.format_tree(res))
+    return 0 if res.error is None else 1
+
+
 def cmd_decks(args) -> int:
     from . import decks, holes
 
@@ -619,6 +632,15 @@ def main(argv=None) -> int:
     p_wi.add_argument("name", nargs="?", default=None,
                       help="part name (default: polyview's current part)")
     p_wi.set_defaults(func=cmd_whatis)
+
+    p_st = sub.add_parser(
+        "steps", help="feature tree of a part's build(): named intermediates + source lines"
+    )
+    p_st.add_argument("name")
+    p_st.add_argument("--depth", type=int, default=1,
+                      help="levels of public helper calls to expand (0 = none)")
+    p_st.add_argument("--json", action="store_true", help="machine-readable tree")
+    p_st.set_defaults(func=cmd_steps)
 
     p_dk = sub.add_parser(
         "decks", help="planar deck levels by height: base/pad tops, roofs, floors"

@@ -456,3 +456,93 @@ def capture(part_name: str, depth: int = 1) -> CaptureResult:
 
     mod = registry.load_part(part_name)
     return capture_module(mod, depth=depth)
+
+
+def _node_label(node: StepNode) -> str:
+    """One tree line for `node`: name, op (or the callee it collapsed to),
+    its display chain, and the source line it starts on -- plus
+    `(not executed)` / `ERROR ...` suffixes.
+
+    `shape is None` only means "not executed" for a `step`/`operand`/`call`/
+    `iter` node: `root` never carries a shape of its own (its steps do), and
+    a `loop` node is a collapsed rebinding whose real bindings live on its
+    `iter` children, so neither would mean anything by being marked bare.
+    """
+    if node.op:
+        marker = node.op
+    elif node.callee:
+        marker = f"← {node.callee}"
+    else:
+        marker = ""
+    chain = " → ".join(node.chain[:4])
+    segments = [node.name, marker, chain, f":{node.lineno}"]
+    label = "  ".join(s for s in segments if s)
+    if node.shape is None and node.kind not in ("root", "loop"):
+        label += "  (not executed)"
+    if node.error is not None:
+        stripped = node.error.strip()
+        # The exception's own summary line ("RuntimeError: boom") is the
+        # last line of `traceback.format_exc()`, not the first (that's
+        # always the uninformative "Traceback (most recent call last):").
+        summary = stripped.splitlines()[-1] if stripped else ""
+        label += f"  ERROR {summary}"
+    return label
+
+
+def format_tree(res: CaptureResult) -> str:
+    """Box-drawing feature tree, one line per node.
+
+    Line order is depth-first, matching source order (a plan node's
+    children are already in the order `stepplan` attached them). A nonzero
+    `res.unmatched` -- shapes the trace captured that no plan node claimed
+    -- gets a footer line.
+    """
+    lines: list[str] = [_node_label(res.root)]
+
+    def render(node: StepNode, prefix: str) -> None:
+        for i, child in enumerate(node.children):
+            is_last = i == len(node.children) - 1
+            connector = "└─ " if is_last else "├─ "
+            lines.append(prefix + connector + _node_label(child))
+            render(child, prefix + ("   " if is_last else "│  "))
+
+    render(res.root, "")
+    if res.unmatched:
+        lines.append(f"\n{res.unmatched} shape(s) unmatched to a plan node")
+    return "\n".join(lines)
+
+
+def _node_dict(node: StepNode) -> dict[str, Any]:
+    """`StepNode` as a JSON-safe dict: `shape` (a live cadquery object, not
+    serializable and not wanted over the wire) becomes `has_shape`;
+    everything else roundtrips as-is."""
+    return {
+        "name": node.name,
+        "op": node.op,
+        "kind": node.kind,
+        "file": node.file,
+        "lineno": node.lineno,
+        "end_lineno": node.end_lineno,
+        "chain": node.chain,
+        "callee": node.callee,
+        "has_shape": node.shape is not None,
+        "error": node.error,
+        "children": [_node_dict(c) for c in node.children],
+    }
+
+
+def to_json(res: CaptureResult) -> dict[str, Any]:
+    """`CaptureResult` as a plain, JSON-serializable dict -- the future nvim
+    hook.
+
+    `part` names the captured function (`res.root.name`, e.g. `"build"`):
+    `capture`'s own `part_name` argument (e.g. `"ikea_lack.cornerpart_w_
+    hinge"`) isn't threaded through `CaptureResult`, so `root.name` is the
+    closest identifier available here.
+    """
+    return {
+        "part": res.root.name,
+        "root": _node_dict(res.root),
+        "unmatched": res.unmatched,
+        "error": res.error,
+    }

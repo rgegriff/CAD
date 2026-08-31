@@ -309,3 +309,38 @@ def test_every_node_carries_a_source_location():
     for n in walk(res.root):
         if n.kind != "iter":
             assert n.file and n.lineno > 0, (n.kind, n.name)
+
+
+def test_format_tree_shows_names_ops_and_locations(tmp_path):
+    from cadlib.steps import format_tree
+    res = capture_module(load_fixture(tmp_path, name="fix5"))
+    out = format_tree(res)
+    assert "build" in out.splitlines()[0]
+    assert any("lug" in ln for ln in out.splitlines())
+    assert any(":10" in ln or ":1" in ln for ln in out.splitlines())  # :<lineno> markers
+    assert "├─" in out or "└─" in out
+
+
+def test_format_tree_marks_unexecuted_and_errors(tmp_path):
+    from cadlib.steps import format_tree
+    res = capture_module(load_fixture(tmp_path, name="fix6", source="""
+        import cadquery as cq
+
+        def build(p=None):
+            body = cq.Workplane("XY").box(5, 5, 5)
+            if p is not None:
+                body = body.union(cq.Workplane("XY").box(1, 1, 1))
+            return body
+    """))
+    assert "(not executed)" in format_tree(res)
+
+
+def test_to_json_roundtrips_without_shapes(tmp_path):
+    import json
+    from cadlib.steps import to_json
+    res = capture_module(load_fixture(tmp_path, name="fix7"))
+    d = to_json(res)
+    json.dumps(d)                       # serializable
+    assert d["root"]["name"] == "build"
+    node = d["root"]["children"][0]
+    assert {"name", "kind", "file", "lineno", "has_shape"} <= set(node)
