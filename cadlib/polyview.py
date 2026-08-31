@@ -29,6 +29,14 @@ never closes. Flags:
                    by more than T (no z-fighting false patches). The
                    inverse "under:" pair (missing material) is registered
                    disabled; flip it on in the structure tree.
+    --steps        feature-tree view instead of build(): every named
+                   intermediate from cadlib.steps.capture_module, nested
+                   as polyscope groups mirroring the tree's own nesting
+                   (cadlib.scene.compose_steps); toggle any node on to see
+                   it in place. Composes its own scene — the other
+                   overlays above are ignored when this is set. --depth N
+                   sets how many levels of public helper calls expand into
+                   the tree (default 1; 0 = build() only).
     --tol          tessellation tolerance in mm (default 0.1)
 
 Prototype limits: reloads re-import only the part's own package (edit cadlib
@@ -67,18 +75,44 @@ BLUE = (0.16, 0.42, 0.90)
 def _element_to_dict(e: scenelib.SceneElement) -> dict:
     """SceneElement -> the dict shape _apply_scene expects."""
     return dict(name=e.name, V=e.verts, F=e.faces, color=e.color,
-                alpha=e.alpha, enabled=e.enabled)
+                alpha=e.alpha, enabled=e.enabled, group=e.group)
 
 
 def _build_scene(mod, components: bool, heatmap: bool, tol: float,
                  diff: bool = False, overage: float | None = None,
-                 animate: bool = False) -> list[dict]:
+                 animate: bool = False, steps_depth: int | None = None) -> list[dict]:
     """Worker-thread half: rebuild the part and tessellate everything.
 
     Composition (part + refs + components, and the overage A/B pair) is
     shared with cadlib.scene; heatmap and diff overlays stay here — they're
     polyview-only for now (v2 for the shared scene-modes composer)."""
     mod = importlib.reload(mod)
+
+    if steps_depth is not None:
+        # Feature-tree mode composes its own scene from cadlib.steps +
+        # cadlib.scene.compose_steps — none of the other overlays apply to
+        # it (they all measure the BUILT part against a reference), so they
+        # are silently ignored here; the flag threading in watch()/
+        # _worker_main still passes them through unconditionally, same as
+        # animate, so the guard lives at this single call site instead of
+        # being duplicated at both.
+        if animate or heatmap or diff or overage is not None:
+            print("steps mode composes its own scene — other overlays ignored")
+        from cadlib import steps as stepslib
+
+        res = stepslib.capture_module(mod, depth=steps_depth)
+        if res.error:
+            print(res.error)          # partial tree still renders below
+        out = [_element_to_dict(e) for e in scenelib.compose_steps(res, tol)]
+        from cadlib.meshops import _stl_as_trimesh
+
+        for r in scenelib._stl_refs(mod):
+            tm = _stl_as_trimesh(r, center="xy")
+            out.append(dict(
+                name=f"ref:{Path(r).stem[:32]}", V=np.asarray(tm.vertices),
+                F=np.asarray(tm.faces), color=scenelib.GOLD, alpha=0.35,
+            ))
+        return out
 
     if animate:
         # animation() bodies instead of build(): local frames, tessellated
@@ -156,10 +190,23 @@ def _build_scene(mod, components: bool, heatmap: bool, tol: float,
     return scene
 
 
+def _ps_name(name: str) -> str:
+    """Polyscope rejects '#' in structure names (it's ImGui's hidden-label-
+    suffix separator) — steps-mode paths use `name#i` to disambiguate
+    repeated sibling names (see scene.compose_steps/_path_segments), so
+    swap it out on the way to the registry. Group names are unaffected:
+    polyscope's group registry accepts '#' fine, so group paths (the
+    `group` dict key) are used verbatim."""
+    return name.replace("#", "_")
+
+
 def _apply_scene(ps, scene: list[dict], prev_names: list[str] = ()) -> list[str]:
     """GL-thread half: swap all registered structures for the new build,
     preserving per-structure state the user set in the GUI (visibility
-    toggles, edge width, transparency) across the swap."""
+    toggles, edge width, transparency) across the swap. Also rebuilds the
+    polyscope group tree from each element's `group` path (steps mode;
+    absent/None elsewhere) so the structure panel nests by feature-tree
+    parentage instead of listing everything flat."""
     keep: dict = {}
     for n in prev_names:
         try:
@@ -172,10 +219,25 @@ def _apply_scene(ps, scene: list[dict], prev_names: list[str] = ()) -> list[str]
         except Exception:
             pass
     ps.remove_all_structures()
+    ps.remove_all_groups()
+
+    groups: dict[str, object] = {}
+
+    def group(path: str):
+        g = groups.get(path)
+        if g is None:
+            g = ps.create_group(path)
+            groups[path] = g
+            if "/" in path:
+                group(path.rsplit("/", 1)[0]).add_child_group(g)
+        return g
+
+    names = []
     for s in scene:
-        k = keep.get(s["name"], {})
+        ps_name = _ps_name(s["name"])
+        k = keep.get(ps_name, {})
         m = ps.register_surface_mesh(
-            s["name"], s["V"], s["F"], smooth_shade=True,
+            ps_name, s["V"], s["F"], smooth_shade=True,
             color=s["color"],
             transparency=k.get("transparency", s["alpha"]),
             enabled=k.get("enabled", s.get("enabled", True)),
@@ -187,7 +249,11 @@ def _apply_scene(ps, scene: list[dict], prev_names: list[str] = ()) -> list[str]
                 "deviation_mm", s["scalar"], enabled=True,
                 cmap="reds", vminmax=(0.0, 2.0),
             )
-    return [s["name"] for s in scene]
+        parent = s.get("group")
+        if parent:
+            group(parent).add_child_structure(m)
+        names.append(ps_name)
+    return names
 
 
 def _load_views(part: str) -> dict:
@@ -388,7 +454,7 @@ def _anim_ui(ps, psim, state: dict) -> None:
 
 
 def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
-          overage=None, animate=False) -> int:
+          overage=None, animate=False, steps_depth: int | None = None) -> int:
     """Open the window on parts.<name> and live-reload it on every save.
 
     Rebuilds run in a SUBPROCESS, not a thread: OCCT booleans and the
@@ -423,6 +489,8 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
             cmd += ["--overage", str(overage)]
         if animate:
             cmd.append("--animate")
+        if steps_depth is not None:
+            cmd += ["--steps", "--depth", str(steps_depth)]
         return subprocess.Popen(cmd)
 
     ps.set_program_name(f"cad polyview — {name}")
@@ -437,7 +505,8 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
     t0 = time.time()                         # first build synchronously
     names = _apply_scene(ps, _build_scene(mod, components, heatmap, tol,
                                           diff=diff, overage=overage,
-                                          animate=animate))
+                                          animate=animate,
+                                          steps_depth=steps_depth))
     print(f"built {name} in {time.time() - t0:.1f}s")
 
     views = _load_views(name)
@@ -521,13 +590,16 @@ def _worker_main(argv: list[str]) -> int:
     ap.add_argument("--diff", action="store_true")
     ap.add_argument("--overage", type=float, default=None)
     ap.add_argument("--animate", action="store_true")
+    ap.add_argument("--steps", action="store_true")
+    ap.add_argument("--depth", type=int, default=1)
     a = ap.parse_args(argv)
 
     from cadlib import registry
 
     t0 = time.time()
     scene = _build_scene(registry.load_part(a.name), a.components, a.heatmap, a.tol,
-                         diff=a.diff, overage=a.overage, animate=a.animate)
+                         diff=a.diff, overage=a.overage, animate=a.animate,
+                         steps_depth=(a.depth if a.steps else None))
     Path(a.out).write_bytes(pickle.dumps(scene))
     print(f"rebuilt {a.name} in {time.time() - t0:.1f}s")
     return 0

@@ -104,6 +104,7 @@ def cmd_polyview(args) -> int:
         args.name, components=args.components, heatmap=args.heatmap,
         diff=args.diff, tol=args.tol, overage=args.overage,
         animate=args.animate,
+        steps_depth=(args.depth if args.steps else None),
     )
 
 
@@ -566,6 +567,16 @@ def main(argv=None) -> int:
         help="optical A/B: opaque magenta replica under the reference inflated "
              "T mm (default 0.1) — surviving magenta is real excess; flip the "
              "under: pair on in the tree for missing material",
+    )
+    p_pv.add_argument(
+        "--steps", action="store_true",
+        help="render the feature tree (cadlib.steps) as nested polyscope "
+             "groups instead of build() — composes its own scene, other "
+             "overlays above are ignored",
+    )
+    p_pv.add_argument(
+        "--depth", type=int, default=1,
+        help="with --steps: levels of public helper calls to expand (default 1)",
     )
     p_pv.set_defaults(func=cmd_polyview)
 
