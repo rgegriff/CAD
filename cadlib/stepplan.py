@@ -155,6 +155,7 @@ def _spine_calls(expr: ast.expr) -> list[ast.Call]:
 
 
 _COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+_Comprehension = ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp
 
 
 def _inline_private_calls(value: ast.expr) -> list[tuple[str, ast.Call]]:
@@ -189,7 +190,7 @@ def _inline_private_calls(value: ast.expr) -> list[tuple[str, ast.Call]]:
     return found
 
 
-def _inline_comprehensions(value: ast.expr) -> list[ast.expr]:
+def _inline_comprehensions(value: ast.expr) -> list[_Comprehension]:
     """Comprehension expressions (list/set/dict/generator) embedded anywhere
     in `value` — e.g. the `[knuckle.rotate(...).translate(...) for i in
     range(3)]` that places N copies of a part with no `for` statement in
@@ -200,7 +201,7 @@ def _inline_comprehensions(value: ast.expr) -> list[ast.expr]:
     invents a node for a bare private call with no assignment of its own.
     Not itself recursed into further: a comprehension's own body is the
     loop's, not an operand of whatever it's embedded in."""
-    found: list[ast.expr] = []
+    found: list[_Comprehension] = []
 
     def visit(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
@@ -213,10 +214,16 @@ def _inline_comprehensions(value: ast.expr) -> list[ast.expr]:
     return found
 
 
-def _comprehension_name(comp: ast.expr) -> str:
+def _comprehension_name(comp: _Comprehension) -> str:
     """A representative name for a synthesized loop leaf: the base name or
     bare callee of the comprehension's own per-iteration expression, so it
-    reads like any other node instead of a bare 'loop'."""
+    reads like any other node instead of a bare 'loop'.
+
+    `comp` is narrowed to the four concrete comprehension AST types (not the
+    broad `ast.expr`) so the `.elt`/`.value` access below type-checks: only
+    `ast.DictComp` lacks `.elt`, and narrowing on that one `isinstance` still
+    leaves `ast.expr` too wide for a type checker to know the rest have it.
+    """
     elt = comp.value if isinstance(comp, ast.DictComp) else comp.elt
     bare = _bare_callee(elt)
     if bare is not None:
@@ -351,10 +358,23 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
             name = stmt.targets[0].id
             value = stmt.value
             end_lineno = stmt.end_lineno or stmt.lineno
+            # `xs = [_hole(i) for i in (1, 2, 3)]` runs its element expression
+            # N times with no `for` statement in sight -- the multi-value
+            # analog of the `in_loop` check below, just at the expression
+            # level instead of the statement level. Caught here, before the
+            # accumulator/bare-call/chain classification either branch would
+            # otherwise apply, so a private call in the comprehension's own
+            # `elt` (see `_inline_private_calls`) never collapses to a
+            # misleading "ran once" leaf the way `_hole` in `xs`'s own value
+            # would without this check.
+            is_direct_loop = isinstance(value, _COMPREHENSION_TYPES)
             if accumulator is not None and name == accumulator:
-                kind, op, chain, callee = _classify_accumulator_assign(name, value)
-                if in_loop and kind == "step":
-                    kind = "loop"
+                if is_direct_loop:
+                    kind, op, chain, callee = "loop", None, [], None
+                else:
+                    kind, op, chain, callee = _classify_accumulator_assign(name, value)
+                    if in_loop and kind == "step":
+                        kind = "loop"
                 node = StepNode(
                     name=name,
                     op=op,
@@ -366,15 +386,18 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
                     callee=callee,
                 )
             else:
-                bare = _bare_callee(value)
-                if bare is not None:
-                    if bare.startswith("_"):
-                        kind, chain, callee = "operand", [], None
-                    else:
-                        kind, chain, callee = "call", [], bare
+                if is_direct_loop:
+                    kind, chain, callee = "loop", [], None
                 else:
-                    chain, callee = _chain_info(value)
-                    kind = "operand"
+                    bare = _bare_callee(value)
+                    if bare is not None:
+                        if bare.startswith("_"):
+                            kind, chain, callee = "operand", [], None
+                        else:
+                            kind, chain, callee = "call", [], bare
+                    else:
+                        chain, callee = _chain_info(value)
+                        kind = "operand"
                 node = StepNode(
                     name=name,
                     kind=kind,
@@ -431,12 +454,21 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
     # reference operands already defined), so one forward pass is enough:
     # each operand claims its own unclaimed dependencies before anything
     # later gets a chance to claim them out from under it.
+    #
+    # A `loop` kind operand (a top-level `xs = [... for i in ...]`) is
+    # skipped as a claiming owner here, same as Phase 2 already skips it
+    # below: its expression is planned once but the comprehension runs N
+    # times, so anything it "consumes" isn't reliably nested any more than a
+    # `for` statement's own loop body would be. Keeps the childless contract
+    # symmetric across both phases.
     for name in operand_order:
-        _, value = operand_defs[name]
+        owner, value = operand_defs[name]
+        if owner.kind == "loop":
+            continue
         consumed = _names_in(value)
         for other in operand_order:
             if other != name and other not in attached_names and other in consumed:
-                claim(other, operand_defs[name][0])
+                claim(other, owner)
 
     # Phase 2: attach whichever operands remain unclaimed to the first
     # trunk step/call whose own expression consumes them.

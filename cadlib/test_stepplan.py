@@ -215,3 +215,21 @@ def test_operand_consumed_only_by_loop_floats_to_root():
     loops = [n for n in walk(root) if n.kind == "loop"]
     assert loops[0].children == []
     assert any(n.name == "extra" for n in root.children)
+
+
+def test_top_level_comprehension_is_a_loop():
+    """`xs = [_hole(i) for i in (1, 2, 3)]` runs `_hole` 3 times with no `for`
+    statement in sight -- the assignment itself must become the loop, not
+    collapse to a plain `operand` leaf that misrepresents `_hole` as having
+    run once."""
+    root = plan("""
+        def build():
+            body = post()
+            xs = [_hole(i) for i in (1, 2, 3)]
+            body = body.cut(union(xs))
+            return body
+    """)
+    loops = [n for n in walk(root) if n.kind == "loop"]
+    (xs,) = [n for n in loops if n.name == "xs"]
+    assert xs.children == []          # statically childless, same as any loop
+    assert not any(n.name == "_hole" for n in walk(root))
