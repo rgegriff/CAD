@@ -513,7 +513,12 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
     state = {"mtimes": snapshot(), "next_poll": 0.0, "names": names,
              "ui": {"name": ""}, "ui_error": False, "worker": None,
              "mod": mod, "anim": None}
-    if animate:
+    if animate and steps_depth is None:
+        # `--steps --animate` composes the feature tree, not animation() --
+        # `_build_scene` already ignores `animate` once `steps_depth` is
+        # set (see its own guard), so installing `state["anim"]` here too
+        # would leave `_anim_ui` calling `mod.animation_frame()` every
+        # frame on a part that may not even define one.
         controls = (mod.animation_controls()
                     if hasattr(mod, "animation_controls") else {})
         state["anim"] = {
