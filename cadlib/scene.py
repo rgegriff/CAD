@@ -205,6 +205,13 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
     collapse node with no shape of its own, is skipped -- but its
     children are still walked, since a shape can live deeper).
 
+    A node's `shape` can also be a `cq.Workplane` whose `.val()` is not a
+    `cq.Shape` at all -- the `wp = cq.Workplane("XZ", origin=...)` idiom
+    used purely to relocate a later `copyWorkplane(wp)`, whose own `.val()`
+    is a bare `cq.Vector`. Such a node is captured (it *is* a real, bound
+    local) but is not tessellatable, so it is skipped here the same as an
+    unexecuted node -- again with its children still walked.
+
     Element `name` is the node's `/`-joined path from the root (e.g.
     `"build/body#1/fin"`); `group` is the parent node's own path (`None`
     only for would-be top-level elements -- in practice every element is
@@ -240,8 +247,20 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
     rule above like any other node (root's own `kind` is never `step`/
     `call`, so it never counts as trunk itself, and is rarely the thing
     a caller wants highlighted when a real trunk breakdown exists).
+
+    Trunk candidates are further restricted to those with a bound shape:
+    `body = body.cut(x)` inside an untaken `if` branch is still a `step`-
+    kind direct child of root by construction, but it never executed, so
+    picking it as "the last trunk step" would enable nothing (its own
+    shape is `None`, so it renders nothing) while also suppressing the
+    root fallback above (since a trunk child *was* found) -- the worst of
+    both, a blank scene. Requiring `c.shape is not None` here means the
+    last rule always lands on a step that actually ran, and the untaken-
+    branch case falls through to the root fallback when even the LAST
+    trunk child in source order never executed.
     """
-    root_trunk = [c for c in res.root.children if c.kind in ("step", "call")]
+    root_trunk = [c for c in res.root.children
+                  if c.kind in ("step", "call") and c.shape is not None]
     last_trunk_id = id(root_trunk[-1]) if root_trunk else None
     no_root_trunk = last_trunk_id is None
 
@@ -250,7 +269,10 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
 
     def walk(node, path: str, parent_kind: str, group: str | None) -> None:
         nonlocal palette_idx
-        if node.shape is not None:
+        shape = node.shape
+        val = shape.val() if isinstance(shape, cq.Workplane) else shape
+        tessellatable = shape is not None and isinstance(val, cq.Shape)
+        if tessellatable:
             verts, faces = _to_arrays(node.shape, tol)
             if no_root_trunk and node is res.root:
                 color, alpha, enabled = GREY, 1.0, True

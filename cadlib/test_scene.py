@@ -162,7 +162,9 @@ def test_scene_element_group_defaults_to_none():
 
 
 def test_compose_steps_emits_grouped_elements(tmp_path):
-    import importlib.util, sys, textwrap
+    import importlib.util
+    import sys
+    import textwrap
     from cadlib.scene import compose_steps
     from cadlib.steps import capture_module
 
@@ -194,7 +196,9 @@ def test_compose_steps_loop_collapsed_part_still_enables_the_part(tmp_path):
     (the `mk3s_motor_plate` shape: no `step`/`call`-kind trunk child of
     root at all) must still open with exactly one enabled element -- the
     part as `build()` actually returned it, bound onto `root.shape`."""
-    import importlib.util, sys, textwrap
+    import importlib.util
+    import sys
+    import textwrap
     import numpy as np
     from cadlib.scene import _to_arrays, compose_steps
     from cadlib.steps import capture_module
@@ -227,6 +231,100 @@ def test_compose_steps_loop_collapsed_part_still_enables_the_part(tmp_path):
     v, f2 = _to_arrays(res.root.shape, 0.5)
     assert np.array_equal(part.verts, v)
     assert np.array_equal(part.faces, f2)
+
+
+def test_compose_steps_skips_untessellatable_shapes(tmp_path):
+    """A bare positioning workplane (`wp = cq.Workplane("XZ", origin=...)`,
+    used only to relocate a later `copyWorkplane(wp)`) is captured as a
+    real bound local -- an `operand` node with a shape -- but that shape's
+    `.val()` is a `cq.Vector`, not a `cq.Shape`: nothing to tessellate.
+    compose_steps must skip it rather than crash (see parts/ikea_lack/
+    grip.py's `wp` for the real-part instance of this idiom)."""
+    import importlib.util
+    import sys
+    import textwrap
+    from cadlib.scene import compose_steps
+    from cadlib.steps import capture_module
+    from cadlib.stepplan import walk
+
+    f = tmp_path / "wppart.py"
+    f.write_text(textwrap.dedent("""
+        import cadquery as cq
+
+        def build(p=None):
+            wp = cq.Workplane("XZ", origin=(0, 0, 0))
+            body = cq.Workplane("XY").box(10, 10, 2)
+            body = (
+                body.copyWorkplane(wp)
+                .pushPoints([(0, 0)])
+                .circle(1)
+                .cutThruAll()
+            )
+            return body
+    """))
+    spec = importlib.util.spec_from_file_location("wppart", f)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["wppart"] = mod
+    spec.loader.exec_module(mod)
+
+    res = capture_module(mod)
+    wp_node = next(n for n in walk(res.root) if n.name == "wp")
+    assert wp_node.shape is not None       # really captured, not "not executed"
+
+    els = compose_steps(res, tol=0.5)      # must not raise
+    assert not any(e.name.endswith("/wp") for e in els)
+
+
+def test_compose_steps_enables_last_executed_trunk_step(tmp_path):
+    """When the LAST trunk step in source order sits in an untaken branch
+    (`body = box(); if p is not None: body = body.cut(...); return body`,
+    called with the default `p=None`), the last trunk *candidate* never
+    ran -- its own shape is None. Picking it anyway would enable nothing
+    (nothing to tessellate) while also defeating the no-trunk root
+    fallback (a trunk child *was* found). Exactly one element must come
+    out enabled: the trunk state that actually executed."""
+    import importlib.util
+    import sys
+    import textwrap
+    from cadlib.scene import compose_steps
+    from cadlib.steps import capture_module
+
+    f = tmp_path / "untakenpart.py"
+    f.write_text(textwrap.dedent("""
+        import cadquery as cq
+
+        def build(p=None):
+            body = cq.Workplane("XY").box(10, 10, 2)
+            if p is not None:
+                body = body.cut(cq.Workplane("XY").box(1, 1, 1))
+            return body
+    """))
+    spec = importlib.util.spec_from_file_location("untakenpart", f)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["untakenpart"] = mod
+    spec.loader.exec_module(mod)
+
+    res = capture_module(mod)
+    els = compose_steps(res, tol=0.5)
+    enabled = [e for e in els if e.enabled]
+    assert len(enabled) == 1
+    assert enabled[0].name != res.root.name       # the executed trunk step
+    assert enabled[0].color == GREY
+
+
+@pytest.mark.parametrize("part", [
+    "ikea_lack.grip",                      # `wp = cq.Workplane("XZ", ...)`
+    "ikea_lack.acrylic_glass_cornerpart",   # `body.copyWorkplane(cq.Workplane("YX", ...))`
+])
+def test_compose_steps_real_parts_with_positioning_workplanes(part):
+    """Regression for the untessellatable-shape crash: both parts capture
+    a bare positioning `cq.Workplane(..., origin=...)` local somewhere in
+    their build, and must compose cleanly at depth=1."""
+    from cadlib.scene import compose_steps
+    from cadlib.steps import capture
+
+    els = compose_steps(capture(part, depth=1), tol=0.5)
+    assert els
 
 
 def test_slug_scrubs_hash_and_slash():
