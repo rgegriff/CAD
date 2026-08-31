@@ -36,6 +36,10 @@ class StepNode:
     children: list[StepNode] = field(default_factory=list)
     shape: Any = None
     error: str | None = None
+    ran: bool = False       # see cadlib.steps._bind_frames -- set once bound,
+                             # true even for a non-shape value or a nameless
+                             # inline call, where `shape` stays None despite
+                             # the statement genuinely having executed.
 
 
 def walk(node: StepNode) -> Iterator[StepNode]:
@@ -84,6 +88,48 @@ def _chain_info(value: ast.expr) -> tuple[list[str], str | None]:
     if isinstance(root, ast.Call) and isinstance(root.func, ast.Name):
         return full, root.func.id
     return (full[1:] if full else full), None
+
+
+def _step_chain(
+    value: ast.expr, known_locals: set[str]
+) -> tuple[str | None, list[str]]:
+    """(op, chain) for a step's own display: `op` is the chain's own last
+    link (the method THIS step is named for), `chain` is what precedes it.
+
+    Strips the same leading pseudo-link `_chain_info` strips for operands
+    (`cq.Workplane(...)` is a fresh construction, never a step the author
+    named) -- but NOT unconditionally: a genuine self-op chain
+    (`body = body.cut(x)`, root = bare Name `body`) must keep its one real
+    link, `cut`. A bare local Name is structurally indistinguishable from
+    a bare module Name (`cq`) by AST shape alone -- `_root_expr` peels
+    both down to a plain `ast.Name` -- so `_chain_info`'s "root isn't a
+    Call" test alone can't tell them apart; reusing it blindly here
+    silently drops the op off every self-op step (`op` comes back `None`
+    instead of `"cut"`).
+
+    `known_locals` is every name `plan_function`'s own function ever
+    assigns -- the one set that reliably excludes `cq` (an import is never
+    an assignment target) while including the accumulator and every
+    operand, so it holds even in the degenerate case where `accumulator`
+    itself resolves to a module alias (a `build()` with no self-op
+    rebinding at all, whose sole `return` is a single freshly-constructed
+    chain -- `_find_accumulator`'s return-name fallback has no rebinding
+    to anchor on, so it just names whatever the return's own chain hangs
+    from). Only when the root is neither a member of this set nor a
+    `helper()`-style call base is it treated as a fresh construction and
+    stripped -- matching `_chain_info`'s own scope, since operand values
+    essentially never chain directly off another already-named local
+    either.
+    """
+    full = _chain_methods(value)
+    root = _root_expr(value)
+    if isinstance(root, ast.Call) and isinstance(root.func, ast.Name):
+        stripped = full                                  # helper() base
+    elif isinstance(root, ast.Name) and root.id in known_locals:
+        stripped = full                                  # genuine self-op
+    else:
+        stripped = full[1:] if full else full             # fresh construction
+    return (stripped[-1] if stripped else None), stripped[:-1]
 
 
 def _flatten(body: list[ast.stmt], in_loop: bool = False) -> list[tuple[ast.stmt, bool]]:
@@ -223,6 +269,26 @@ def _comprehension_name(comp: _Comprehension) -> str:
     broad `ast.expr`) so the `.elt`/`.value` access below type-checks: only
     `ast.DictComp` lacks `.elt`, and narrowing on that one `isinstance` still
     leaves `ast.expr` too wide for a type checker to know the rest have it.
+
+    Honest limitation, not a bug: the name chosen here is purely static
+    (read off the AST), but whether `cadlib.steps` ever attaches runtime
+    `iter` children to the resulting `loop` node depends on whether THIS
+    name happens to also be the comprehension's own per-iteration loop
+    variable -- a coincidence this function has no way to arrange.
+    `[w.val() for w in plate]` picks "w" (the `.elt`'s own base), which
+    *is* the loop variable, so each pass genuinely rebinds a local named
+    "w" that `steps._bind_frames` can see change and attach as an `iter`
+    child. `[knuckle.rotate(...).translate(...) for i in range(3)]` picks
+    "knuckle" (same rule: the `.elt`'s base) -- but "knuckle" is a
+    pre-existing shape referenced, not reassigned, each iteration; only
+    "i" changes, and nothing here is named "i". That loop node ends up
+    both childless and shapeless despite genuinely running -- `steps`
+    surfaces this as `(no captures)` rather than silence (see
+    `steps._node_label`). Note also that since PEP 709 (Python 3.12), a
+    list/set/dict comprehension's iteration variable lives directly in
+    the ENCLOSING frame rather than a separate hidden one -- which is
+    *why* `[w.val() for w in plate]`'s "w" is even visible to
+    `sys.settrace` as a change in `build`'s own frame at all.
     """
     elt = comp.value if isinstance(comp, ast.DictComp) else comp.elt
     bare = _bare_callee(elt)
@@ -306,7 +372,7 @@ def _find_accumulator(stmts: list[ast.stmt]) -> tuple[str | None, ast.Return | N
 
 
 def _classify_accumulator_assign(
-    name: str, value: ast.expr
+    name: str, value: ast.expr, known_locals: set[str]
 ) -> tuple[str, str | None, list[str], str | None]:
     """(kind, op, chain, callee) for an assignment to the accumulator.
 
@@ -314,16 +380,16 @@ def _classify_accumulator_assign(
     underscore prefix collapses it to an operand leaf, same as any other
     private helper; otherwise it's a `call`, expandable later. A fluent
     chain (`body = body.cut(x)`, or a chain that resets the trunk without
-    referencing it) is a `step`.
+    referencing it) is a `step`. `known_locals` is passed straight through
+    to `_step_chain` -- see there for why.
     """
     callee = _bare_callee(value)
     if callee is not None and not _is_self_op(name, value):
         if callee.startswith("_"):
             return "operand", None, [], None
         return "call", None, [], callee
-    full = _chain_methods(value)
-    op = full[-1] if full else None
-    return "step", op, full[:-1], None
+    op, chain = _step_chain(value, known_locals)
+    return "step", op, chain, None
 
 
 def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> StepNode:
@@ -344,6 +410,22 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
 
     flat = _flatten(fn.body)
     accumulator, _ = _find_accumulator([stmt for stmt, _ in flat])
+    # Every name this function ever assigns -- used only to tell a step's
+    # chain apart from a fresh construction (see `_step_chain`): "cq" (a
+    # module) never appears here, so it is never mistaken for a real chain
+    # base even in the degenerate case where `accumulator` itself resolves
+    # to a module alias (a `build()` with no self-op assignment at all,
+    # whose only `return` is a single freshly-constructed chain --
+    # `_find_accumulator`'s return-name fallback has no rebinding to
+    # anchor on, so it names whatever the return's own chain happens to
+    # hang from, "cq" included).
+    assigned_names = {
+        stmt.targets[0].id
+        for stmt, _ in flat
+        if isinstance(stmt, ast.Assign)
+        and len(stmt.targets) == 1
+        and isinstance(stmt.targets[0], ast.Name)
+    }
 
     top_level: list[tuple[StepNode, ast.expr]] = []
     operand_defs: dict[str, tuple[StepNode, ast.expr]] = {}
@@ -372,7 +454,9 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
                 if is_direct_loop:
                     kind, op, chain, callee = "loop", None, [], None
                 else:
-                    kind, op, chain, callee = _classify_accumulator_assign(name, value)
+                    kind, op, chain, callee = _classify_accumulator_assign(
+                        name, value, assigned_names
+                    )
                     if in_loop and kind == "step":
                         kind = "loop"
                 node = StepNode(
@@ -414,15 +498,15 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
             top_level.append((node, value))
 
         elif isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call):
-            full = _chain_methods(stmt.value)
+            op, chain = _step_chain(stmt.value, assigned_names)
             node = StepNode(
                 name="return",
-                op=full[-1] if full else None,
+                op=op,
                 kind="step",
                 file=file,
                 lineno=stmt.lineno,
                 end_lineno=stmt.end_lineno or stmt.lineno,
-                chain=full[:-1],
+                chain=chain,
             )
             if not _is_private_bare_call(stmt.value):
                 node.children = _inline_children(stmt.value, file)

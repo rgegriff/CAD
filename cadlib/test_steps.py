@@ -355,6 +355,66 @@ def test_format_tree_marks_unexecuted_and_errors(tmp_path):
     assert "(not executed)" in format_tree(res)
 
 
+def test_format_tree_marks_childless_shapeless_loop_no_captures(tmp_path):
+    """A comprehension-derived `loop` node only acquires `iter` children
+    when the synthesized name (`_comprehension_name`) happens to be the
+    comprehension's OWN loop variable (see the module docstrings) --
+    `[knuckle.rotate(...) for i in range(3)]` is named "knuckle", not "i",
+    so it stays childless and shapeless despite genuinely running 3 times.
+    Bare, that line is indistinguishable from any other fine-but-quiet
+    node; `(no captures)` must call it out. A comprehension named for its
+    OWN loop var (`[c.val() for c in copies]`) DOES get iter children and
+    must NOT carry the marker."""
+    from cadlib.steps import format_tree
+    res = capture_module(load_fixture(tmp_path, name="fix_loopcaptures", source="""
+        import cadquery as cq
+
+        def build(p=None):
+            knuckle = cq.Workplane("XY").box(2, 2, 2)
+            copies = [knuckle.rotate((0, 0, 0), (0, 0, 1), i * 30)
+                      .translate((i, 0, 0)) for i in range(3)]
+            body = cq.Compound.makeCompound([c.val() for c in copies])
+            return body
+    """))
+    out = format_tree(res)
+    lines = out.splitlines()
+    copies_line = next(ln for ln in lines if "copies" in ln)
+    assert "(no captures)" in copies_line
+
+    c_line = next(ln for ln in lines if ln.strip().startswith(("├─ c ", "└─ c ")))
+    assert "(no captures)" not in c_line
+
+
+def test_format_tree_does_not_mark_executed_inline_private_call(tmp_path):
+    """A private call inlined as an argument (`body.cut(_hole(2.0))`) has no
+    variable of its own to bind a shape onto -- `_bind_frames` never sees a
+    name change for it -- but its enclosing statement running is enough:
+    `StepNode.ran` must be set from the line executing, independent of
+    `shape`, so it is not falsely marked "(not executed)" (Task 5). An
+    `if` arm that genuinely never ran must still be marked."""
+    from cadlib.steps import format_tree
+    res = capture_module(load_fixture(tmp_path, name="fix_inline", source="""
+        import cadquery as cq
+
+        def _hole(d):
+            return cq.Workplane("XY").circle(d / 2).extrude(10)
+
+        def build(p=None):
+            body = cq.Workplane("XY").box(10, 10, 5)
+            body = body.cut(_hole(2.0))
+            if p is not None:
+                body = body.union(cq.Workplane("XY").box(1, 1, 1))
+            return body
+    """))
+    out = format_tree(res)
+    lines = out.splitlines()
+    hole_line = next(ln for ln in lines if "_hole" in ln)
+    assert "(not executed)" not in hole_line
+
+    untaken_line = next(ln for ln in lines if "union" in ln)
+    assert "(not executed)" in untaken_line
+
+
 def test_to_json_roundtrips_without_shapes(tmp_path):
     import json
     from cadlib.steps import to_json

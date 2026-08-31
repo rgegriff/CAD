@@ -32,6 +32,54 @@ def test_accumulator_rebinding_becomes_trunk_steps():
     assert steps[1].op == "cut"
 
 
+def test_accumulator_reset_does_not_leak_workplane_chain_link():
+    """`body = cq.Workplane("XY").box(...)` resets the trunk without
+    referencing it -- still a `step` (see `_classify_accumulator_assign`)
+    -- but `cq.Workplane(...)` is a fresh construction, not a step the
+    author named, so it must not show up as a leading chain link (`body
+    box Workplane :N` instead of the correct `body box :N`)."""
+    root = plan("""
+        def build():
+            body = cq.Workplane("XY").box(10, 10, 2)
+            body = cq.Workplane("XY").box(20, 20, 2)
+            return body
+    """)
+    resets = [n for n in root.children if n.op == "box"]
+    assert len(resets) == 2
+    for node in resets:
+        assert node.chain == []
+
+
+def test_accumulator_self_op_keeps_its_op_after_unifying_chain_stripping():
+    """The fix for the Workplane leak above must not regress the ordinary
+    self-op case: `body = body.cut(x)` still needs `op == "cut"` -- a bare
+    accumulator Name and a bare module Name (`cq`) are indistinguishable
+    by AST shape alone, so naively reusing the operand-side stripping
+    logic for steps can silently swallow a self-op's own method name."""
+    root = plan("""
+        def build():
+            body = cq.Workplane("XY").box(10, 10, 2)
+            body = body.cut(cq.Workplane("XY").box(1, 1, 1))
+    """)
+    cut = [n for n in root.children if n.op == "cut"][0]
+    assert cut.op == "cut"
+    assert cut.chain == []
+
+
+def test_return_reset_does_not_leak_workplane_chain_link():
+    """Same leak, return-statement side: a `build()` with no self-op
+    rebinding anywhere, whose sole `return` is a freshly-constructed
+    chain, must not show `Workplane` as a link -- even though
+    `_find_accumulator`'s return-name fallback names the chain's own
+    module alias (`cq`) as "the accumulator" in this degenerate case."""
+    root = plan("""
+        def build():
+            return cq.Workplane("XY").box(10, 10, 2)
+    """)
+    ret = root.children[-1]
+    assert (ret.name, ret.op, ret.chain) == ("return", "box", [])
+
+
 def test_operand_nests_under_consuming_step():
     root = plan(SIMPLE)
     cut = [n for n in root.children if n.op == "cut"][0]

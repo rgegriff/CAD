@@ -84,7 +84,14 @@ def _run_traced(
       - `frames` is one record per call into a `planned_files` frame:
         `{"file", "qualname", "func_line", "call_site": (file, line) | None,
         "changes": [(line_just_finished, {var: ref}), ...],
-        "return_value", "return_lineno"}`.
+        "executed_lines": {line_just_finished, ...}, "return_value",
+        "return_lineno"}`. `executed_lines` is every line this frame ever
+        finished, shape-valued or not -- `changes` alone can't tell "ran,
+        bound a non-shape value" (a dataclass, a float, a private call's
+        result with no name to bind) apart from "never executed": both
+        leave a plan node with no shape. `_bind_frames` turns line
+        membership into `StepNode.ran`, which `_node_label` uses instead
+        of `shape is not None` to decide "(not executed)".
       - `error` is `traceback.format_exc()` if `fn()` raised, else `None`.
         The exception is swallowed here -- frames captured before the raise
         are kept, a partial tree is the feature.
@@ -137,6 +144,15 @@ def _run_traced(
                 changed[name] = val
         if changed:
             state["record"]["changes"].append((state["prev_lineno"], changed))
+        # Every line/return event -- not just ones with a shape change --
+        # means the PREVIOUS line genuinely ran. Recorded unconditionally
+        # (a set add is free next to the loop above) so `_bind_frames` can
+        # tell "this statement executed but bound a non-shape value" (a
+        # dataclass, a float, an inline private-call result never assigned
+        # to a name) apart from "never executed" -- both currently look
+        # identical from `changes` alone, since that only ever tracks
+        # cadquery shapes. See `StepNode.ran`.
+        state["record"]["executed_lines"].add(state["prev_lineno"])
         state["prev_ids"] = current_ids
         state["prev_lineno"] = frame.f_lineno
 
@@ -170,6 +186,7 @@ def _run_traced(
             "func_line": frame.f_code.co_firstlineno,
             "call_site": call_site,
             "changes": [],
+            "executed_lines": set(),
             "return_value": None,
             "return_lineno": None,
         }
@@ -256,6 +273,15 @@ def _bind_frames(
     that span, and -- when several invocations share that one call site
     (a helper called in a loop) -- only the LAST is bound. See the module
     docstring for why: this is a deliberate v1 limitation, not a bug.
+
+    Also marks `StepNode.ran` on every node in `node`'s subtree (from
+    `target_file` only, same scoping as shape binding) whose own span
+    contains a line any matching frame recorded in `executed_lines` --
+    regardless of whether a shape ever landed on it. This is what lets
+    `_node_label` tell "ran, bound something that isn't a shape" (`p = p
+    or Params()`, `s = SPEC`, an inline `_hole(3)` with no name of its own
+    to bind) apart from "never executed" (a real untaken branch), even
+    though both leave `shape is None`.
     """
     matches = [rec for rec in frames if (rec["file"], rec["func_line"]) == target_key]
     if call_span is not None:
@@ -268,6 +294,15 @@ def _bind_frames(
         matches = matches[-1:]
 
     target_file = target_key[0]
+    executed_lines: set[int] = set()
+    for rec in matches:
+        executed_lines |= rec["executed_lines"]
+    for n in walk(node):
+        if n.file == target_file and any(
+            n.lineno <= ln <= n.end_lineno for ln in executed_lines
+        ):
+            n.ran = True
+
     unmatched = 0
     for rec in matches:
         for line, changes in rec["changes"]:
@@ -287,6 +322,23 @@ def _bind_frames(
                 if candidates:
                     target_node = min(candidates, key=lambda n: n.end_lineno - n.lineno)
                     if target_node.kind == "loop":
+                        # This only fires because `name` (a captured change
+                        # in `build`'s own frame) matched `target_node.name`
+                        # -- a comprehension-derived loop's synthesized name
+                        # (`cadlib.stepplan._comprehension_name`). For a
+                        # real `for` statement that name is the loop
+                        # variable by construction, so it always matches.
+                        # For a comprehension it's a coincidence: the name
+                        # is whatever the comprehension's own base
+                        # expression happens to be, which only lines up
+                        # with a real per-iteration rebinding when that base
+                        # IS the comprehension's loop variable
+                        # (`[w.val() for w in plate]`) -- not when it's a
+                        # pre-existing value merely referenced each pass
+                        # (`[knuckle.rotate(...) for i in range(3)]`, where
+                        # nothing is ever named "knuckle" per-iteration, so
+                        # this branch simply never runs for it). See
+                        # `_comprehension_name`'s docstring.
                         target_node.children.append(
                             StepNode(
                                 kind="iter",
@@ -481,13 +533,23 @@ def _node_label(node: StepNode) -> str:
     its display chain, and the source line it starts on -- plus
     `(not executed)` / `ERROR ...` suffixes.
 
-    `shape is None` only means "not executed" for a `step`/`operand`/`call`/
-    `iter` node: `root`'s own shape (when present) is `build()`'s actual
-    return value, not a step of its own, so a bare root is never "not
-    executed" -- it just means `build()` didn't return a shape (e.g. it
+    `shape is None` alone is NOT "not executed": plenty of nodes that
+    genuinely ran never carry a shape at all -- `p = p or Params()` and
+    `s = SPEC` bind to non-cadquery values the tracer never records as a
+    "change", and a bare private call inline in another step's arguments
+    (`body.cut(_hole(3))`) has no name of its own to bind a shape onto in
+    the first place. `StepNode.ran` (see `cadlib.steps._bind_frames`) is
+    the actual "this statement's own line(s) were observed executing"
+    signal, independent of whether anything shape-shaped came out of it --
+    the marker only fires when BOTH `shape is None` and `not ran`, which
+    is what a genuinely untaken branch looks like.
+
+    A bare root is never "not executed" either way -- its own shape (when
+    present) is `build()`'s actual return value, not a step of its own, so
+    a bare root just means `build()` didn't return a shape (e.g. it
     raised) -- and a `loop` node is a collapsed rebinding whose real
     bindings live on its `iter` children, so neither would mean anything
-    by being marked bare.
+    by being marked bare. Both are excluded by kind, same as before.
     """
     if node.op:
         marker = node.op
@@ -498,8 +560,20 @@ def _node_label(node: StepNode) -> str:
     chain = " → ".join(node.chain[:4])
     segments = [node.name, marker, chain, f":{node.lineno}"]
     label = "  ".join(s for s in segments if s)
-    if node.shape is None and node.kind not in ("root", "loop"):
+    if node.shape is None and not node.ran and node.kind not in ("root", "loop"):
         label += "  (not executed)"
+    if node.kind == "loop" and not node.children and node.shape is None:
+        # A collapsed rebinding's real bindings normally live on its
+        # `iter` children (see above) -- but a comprehension-derived loop
+        # (`_inline_comprehensions`/`_comprehension_name`) only ever
+        # acquires those when the synthesized name happens to match the
+        # comprehension's own loop variable (see the module docstrings on
+        # this coincidence). When it doesn't -- or the branch it's in
+        # never ran at all -- this line would otherwise print nothing
+        # past the location, indistinguishable from any other bare-but-
+        # fine node. `(no captures)` names that gap explicitly instead of
+        # leaving it silent.
+        label += "  (no captures)"
     if node.error is not None:
         stripped = node.error.strip()
         # The exception's own summary line ("RuntimeError: boom") is the
@@ -536,7 +610,9 @@ def format_tree(res: CaptureResult) -> str:
 def _node_dict(node: StepNode) -> dict[str, Any]:
     """`StepNode` as a JSON-safe dict: `shape` (a live cadquery object, not
     serializable and not wanted over the wire) becomes `has_shape`;
-    everything else roundtrips as-is."""
+    everything else roundtrips as-is. `ran` is `has_shape`'s companion --
+    see `_node_label` -- a consumer wanting the same "(not executed)" truth
+    this module's own tree view uses needs both, not `has_shape` alone."""
     return {
         "name": node.name,
         "op": node.op,
@@ -547,6 +623,7 @@ def _node_dict(node: StepNode) -> dict[str, Any]:
         "chain": node.chain,
         "callee": node.callee,
         "has_shape": node.shape is not None,
+        "ran": node.ran,
         "error": node.error,
         "children": [_node_dict(c) for c in node.children],
     }
