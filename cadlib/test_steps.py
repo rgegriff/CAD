@@ -344,3 +344,9 @@ def test_to_json_roundtrips_without_shapes(tmp_path):
     assert d["root"]["name"] == "build"
     node = d["root"]["children"][0]
     assert {"name", "kind", "file", "lineno", "has_shape"} <= set(node)
+
+
+def test_to_json_part_key_carries_the_part_name():
+    from cadlib.steps import capture, to_json
+    res = capture("ikea_lack.cornerpart_w_hinge", depth=0)
+    assert to_json(res)["part"] == "ikea_lack.cornerpart_w_hinge"

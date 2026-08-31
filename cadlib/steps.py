@@ -71,6 +71,7 @@ class CaptureResult:
     root: StepNode
     unmatched: int
     error: str | None
+    part: str | None = None
 
 
 def _run_traced(
@@ -455,7 +456,9 @@ def capture(part_name: str, depth: int = 1) -> CaptureResult:
     from cadlib import registry
 
     mod = registry.load_part(part_name)
-    return capture_module(mod, depth=depth)
+    res = capture_module(mod, depth=depth)
+    res.part = part_name
+    return res
 
 
 def _node_label(node: StepNode) -> str:
@@ -535,13 +538,15 @@ def to_json(res: CaptureResult) -> dict[str, Any]:
     """`CaptureResult` as a plain, JSON-serializable dict -- the future nvim
     hook.
 
-    `part` names the captured function (`res.root.name`, e.g. `"build"`):
-    `capture`'s own `part_name` argument (e.g. `"ikea_lack.cornerpart_w_
-    hinge"`) isn't threaded through `CaptureResult`, so `root.name` is the
-    closest identifier available here.
+    `part` is `res.part` -- the part name `capture()` was given (e.g.
+    `"ikea_lack.cornerpart_w_hinge"`) -- when captured that way, else
+    `res.root.name` (the captured function's own name, always `"build"`):
+    `capture_module`'s module-object path has no part name to record, so
+    `res.part` stays `None` there and this falls back to the next best
+    identifier available.
     """
     return {
-        "part": res.root.name,
+        "part": res.part or res.root.name,
         "root": _node_dict(res.root),
         "unmatched": res.unmatched,
         "error": res.error,
