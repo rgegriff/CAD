@@ -467,7 +467,7 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
     from cadlib import registry
 
     mod = registry.load_part(name)
-    if animate and not hasattr(mod, "animation"):
+    if animate and steps_depth is None and not hasattr(mod, "animation"):
         print(f"part '{name}' has no animation() — nothing to animate")
         return 1
     watched = Path(mod.__file__).parent
