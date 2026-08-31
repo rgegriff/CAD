@@ -148,3 +148,42 @@ def test_overage_keys_are_filesystem_safe():
     for e in elements:
         assert ":" not in e.key
         assert "+" not in e.key
+
+
+# --- steps composer ----------------------------------------------------
+
+
+def test_scene_element_group_defaults_to_none():
+    import numpy as np
+    from cadlib.scene import SceneElement
+    e = SceneElement(key="k", name="n", verts=np.zeros((0, 3)),
+                     faces=np.zeros((0, 3), dtype=int), color=(1, 1, 1), alpha=1.0)
+    assert e.group is None
+
+
+def test_compose_steps_emits_grouped_elements(tmp_path):
+    import importlib.util, sys, textwrap
+    from cadlib.scene import compose_steps
+    from cadlib.steps import capture_module
+
+    f = tmp_path / "scpart.py"
+    f.write_text(textwrap.dedent("""
+        import cadquery as cq
+
+        def build(p=None):
+            body = cq.Workplane("XY").box(10, 10, 2)
+            fin = cq.Workplane("XY").box(1, 8, 6).translate((3, 0, 4))
+            body = body.union(fin)
+            return body
+    """))
+    spec = importlib.util.spec_from_file_location("scpart", f)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["scpart"] = mod
+    spec.loader.exec_module(mod)
+
+    els = compose_steps(capture_module(mod), tol=0.5)
+    names = [e.name for e in els]
+    assert any(n.endswith("/fin") for n in names)
+    fin = [e for e in els if e.name.endswith("/fin")][0]
+    assert fin.group and fin.group.startswith("build")
+    assert sum(e.enabled for e in els) == 1        # only the final trunk state on

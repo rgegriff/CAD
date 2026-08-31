@@ -54,6 +54,7 @@ class SceneElement:
     color: tuple[float, float, float]
     alpha: float
     enabled: bool = True
+    group: str | None = None       # parent group path (see compose_steps); None = top level
 
 
 def _slug(name: str) -> str:
@@ -169,3 +170,82 @@ def build_scene(part_name: str, mode: str, t: float | None = None,
         return elements
 
     raise SceneError(f"unknown scene mode: {mode!r}")
+
+
+def _path_segments(children: list) -> dict[int, str]:
+    """`id(child) -> path segment` for one node's children: a bare name,
+    unless it repeats among siblings, in which case every occurrence of
+    that name gets a running `f"{name}#{i}"` suffix (0-based, in sibling
+    order) so sibling paths stay unique -- the common case is a trunk
+    variable rebound step after step (`body`, `body`, `body`, ...)."""
+    groups: dict[str, list] = {}
+    for child in children:
+        groups.setdefault(child.name, []).append(child)
+    segments: dict[int, str] = {}
+    for name, nodes in groups.items():
+        if len(nodes) == 1:
+            segments[id(nodes[0])] = name
+        else:
+            for i, node in enumerate(nodes):
+                segments[id(node)] = f"{name}#{i}"
+    return segments
+
+
+def compose_steps(res, tol: float) -> list[SceneElement]:
+    """Compose a captured feature tree (`res`: a `steps.CaptureResult`,
+    duck-typed as `res.root`/`res.unmatched` -- this module never imports
+    `cadlib.steps`) into scene elements, one per node that actually
+    carries a shape (a node that never executed, or a `root`/`loop`
+    collapse node with no shape of its own, is skipped -- but its
+    children are still walked, since a shape can live deeper).
+
+    Element `name` is the node's `/`-joined path from the root (e.g.
+    `"build/body#1/fin"`); `group` is the parent node's own path (`None`
+    only for would-be top-level elements -- in practice every element is
+    at least one level under the root function's own name). A name
+    repeated among siblings -- the trunk variable rebound step after step
+    -- gets a running `#i` suffix so paths stay unique; see
+    `_path_segments`.
+
+    A "trunk" node is a `step`/`call`-kind node that is a direct child of
+    a `root` or `call` node -- i.e. an accumulator's own rebinding
+    (`step`), or a bare public-helper call reassigned onto it (`call`),
+    at the top level of `build` itself or of an expanded callee's own
+    body. By construction (`cadlib.stepplan`) a `step`-kind node is
+    *always* a direct child of the function it belongs to -- it is never
+    nested as someone else's operand -- so this structural check reliably
+    picks out accumulator states without this module needing to know
+    which name is "the accumulator". Trunk nodes render GREY; everything
+    else (operands, loop/iter leaves, and a `call`-kind node consumed as
+    someone else's operand) is PALETTE-colored, cycling in depth-first
+    order. Every element starts disabled (`alpha=0.6`) except the LAST
+    trunk child of `res.root` itself -- not any expanded callee's own
+    trunk -- since that final state is "the part" as actually returned.
+    """
+    root_trunk = [c for c in res.root.children if c.kind in ("step", "call")]
+    last_trunk_id = id(root_trunk[-1]) if root_trunk else None
+
+    elements: list[SceneElement] = []
+    palette_idx = 0
+
+    def walk(node, path: str, parent_kind: str, group: str | None) -> None:
+        nonlocal palette_idx
+        if node.shape is not None:
+            is_trunk = node.kind in ("step", "call") and parent_kind in ("root", "call")
+            verts, faces = _to_arrays(node.shape, tol)
+            if is_trunk:
+                color = GREY
+            else:
+                color = PALETTE[palette_idx % len(PALETTE)]
+                palette_idx += 1
+            elements.append(SceneElement(
+                key=_slug(path.replace("/", "_")), name=path,
+                verts=verts, faces=faces, color=color, alpha=0.6,
+                enabled=id(node) == last_trunk_id, group=group,
+            ))
+        segments = _path_segments(node.children)
+        for child in node.children:
+            walk(child, f"{path}/{segments[id(child)]}", node.kind, path)
+
+    walk(res.root, res.root.name, "", None)
+    return elements
