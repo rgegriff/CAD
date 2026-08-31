@@ -187,3 +187,53 @@ def test_compose_steps_emits_grouped_elements(tmp_path):
     fin = [e for e in els if e.name.endswith("/fin")][0]
     assert fin.group and fin.group.startswith("build")
     assert sum(e.enabled for e in els) == 1        # only the final trunk state on
+
+
+def test_compose_steps_loop_collapsed_part_still_enables_the_part(tmp_path):
+    """A loop-collapsed final accumulator state plus a bare-name `return`
+    (the `mk3s_motor_plate` shape: no `step`/`call`-kind trunk child of
+    root at all) must still open with exactly one enabled element -- the
+    part as `build()` actually returned it, bound onto `root.shape`."""
+    import importlib.util, sys, textwrap
+    import numpy as np
+    from cadlib.scene import _to_arrays, compose_steps
+    from cadlib.steps import capture_module
+
+    f = tmp_path / "loopart.py"
+    f.write_text(textwrap.dedent("""
+        import cadquery as cq
+
+        def _mk():
+            return cq.Workplane("XY").box(10, 10, 2)
+
+        def build(p=None):
+            k = _mk()
+            for d in (2, 4, 6):
+                k = k.union(cq.Workplane("XY").box(1, 1, d).translate((d, 0, 0)))
+            return k
+    """))
+    spec = importlib.util.spec_from_file_location("loopart", f)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["loopart"] = mod
+    spec.loader.exec_module(mod)
+
+    res = capture_module(mod)
+    els = compose_steps(res, tol=0.5)
+    enabled = [e for e in els if e.enabled]
+    assert len(enabled) == 1
+
+    part = enabled[0]
+    assert part.name == res.root.name
+    v, f2 = _to_arrays(res.root.shape, 0.5)
+    assert np.array_equal(part.verts, v)
+    assert np.array_equal(part.faces, f2)
+
+
+def test_slug_scrubs_hash_and_slash():
+    """`#` starts a URL fragment and `/` is a path separator -- both flow
+    into `{key}.glb` filenames and `/parts/{part}/scene/{key}.glb?...`
+    URLs (scenebuild.py/serve.py), so a running-index path segment like
+    `build/body#1/fin` must not leak either character into a key."""
+    assert _slug("build/body#1/fin") == "build_body_1_fin"
+    assert "#" not in _slug("body#1")
+    assert "/" not in _slug("a/b")

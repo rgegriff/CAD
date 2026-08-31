@@ -50,7 +50,8 @@ tracking depth expansion doesn't have yet.
 
 Like the rest of `cadlib`, this module must stay importable without pulling
 in cadquery (see `cadlib/__init__.py`'s docstring): cadquery is imported
-lazily, inside `_run_traced`, on first (and only) use.
+lazily, inside `_run_traced` and `capture_module` -- never at module
+scope -- both only reachable once a part is actually being captured.
 """
 
 from __future__ import annotations
@@ -437,10 +438,24 @@ def capture_module(mod: ModuleType, depth: int = 1) -> CaptureResult:
     bindings: list[tuple[StepNode, tuple[str, int], tuple[int, int]]] = []
     _expand_calls(root, mod, base_dir, planned_files, depth, bindings)
 
-    _, frames, error, error_trace = _run_traced(mod.build, planned_files)
+    result, frames, error, error_trace = _run_traced(mod.build, planned_files)
     unmatched = _bind(root, frames)
     for call_node, target_key, call_span in bindings:
         unmatched += _bind_frames(call_node, target_key, frames, call_span=call_span)
+
+    if result is not None:
+        import cadquery as cq
+
+        if isinstance(result, (cq.Workplane, cq.Shape)):
+            # `build()`'s actual return value, unconditionally -- this is
+            # root's shape by definition ("what build() returned"), and it
+            # overwrites anything the unmatched stray-change fallback in
+            # `_bind_frames` may have smeared onto root mid-run (e.g. a
+            # leftover loop-variable value from a change that matched no
+            # plan node and fell back to root as the "least specific"
+            # candidate). Root never had a shape of its own otherwise --
+            # see `_node_label`'s docstring -- so this is pure upside.
+            root.shape = result
 
     if error is not None:
         target_key = (root.file, root.lineno)
@@ -467,9 +482,12 @@ def _node_label(node: StepNode) -> str:
     `(not executed)` / `ERROR ...` suffixes.
 
     `shape is None` only means "not executed" for a `step`/`operand`/`call`/
-    `iter` node: `root` never carries a shape of its own (its steps do), and
-    a `loop` node is a collapsed rebinding whose real bindings live on its
-    `iter` children, so neither would mean anything by being marked bare.
+    `iter` node: `root`'s own shape (when present) is `build()`'s actual
+    return value, not a step of its own, so a bare root is never "not
+    executed" -- it just means `build()` didn't return a shape (e.g. it
+    raised) -- and a `loop` node is a collapsed rebinding whose real
+    bindings live on its `iter` children, so neither would mean anything
+    by being marked bare.
     """
     if node.op:
         marker = node.op

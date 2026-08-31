@@ -47,6 +47,26 @@ def test_trunk_steps_bind_shapes(tmp_path):
     assert res.unmatched == 0          # the fixture has no planner blind spots
 
 
+def test_root_shape_is_the_return_value(tmp_path):
+    """`capture_module` must bind `build()`'s actual return value onto
+    `root.shape`, unconditionally -- overwriting anything the unmatched
+    stray-change fallback in `_bind_frames` may have smeared onto root
+    mid-run (see the reviewer's `mk3s_motor_plate` finding: root.shape
+    held a leftover loop-variable value, wrong volume, before this)."""
+    mod = load_fixture(tmp_path, source="""
+        import cadquery as cq
+
+        def build(p=None):
+            body = cq.Workplane("XY").box(10, 10, 2)
+            body = body.union(cq.Workplane("XY").box(4, 4, 4))
+            return body
+    """, name="fixroot")
+    expected = mod.build()
+    res = capture_module(mod)
+    assert res.root.shape is not None
+    assert res.root.shape.val().Volume() == pytest.approx(expected.val().Volume())
+
+
 def test_each_trunk_step_binds_its_own_snapshot(tmp_path):
     res = capture_module(load_fixture(tmp_path))
     body_steps = [n for n in walk(res.root)

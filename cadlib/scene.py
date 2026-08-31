@@ -58,8 +58,14 @@ class SceneElement:
 
 
 def _slug(name: str) -> str:
-    """Filesystem-safe key for a scene element name: ':' and '+' -> '_'."""
-    return name.replace(":", "_").replace("+", "_")
+    """Filesystem-safe, URL-safe key for a scene element name: ':', '+',
+    '#', and '/' -> '_'. Keys flow into `{key}.glb` filenames and
+    `/parts/{part}/scene/{key}.glb?...` URLs (see cadlib.scenebuild,
+    cadlib.serve) -- '#' would start a URL fragment (silently swallowing
+    everything after it, suffix and query alike) and '/' would introduce
+    a spurious path segment; both show up in a `compose_steps` path once
+    a repeated node name picks up a running `#i` suffix."""
+    return name.replace(":", "_").replace("+", "_").replace("#", "_").replace("/", "_")
 
 
 def _stl_refs(mod) -> list[str]:
@@ -221,9 +227,23 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
     order. Every element starts disabled (`alpha=0.6`) except the LAST
     trunk child of `res.root` itself -- not any expanded callee's own
     trunk -- since that final state is "the part" as actually returned.
+
+    A build with no `step`/`call`-kind child of `res.root` at all (e.g. a
+    trunk whose final rebinding happens inside a `for` loop, collapsing
+    to `loop`/`iter` kind, combined with a bare-name `return`) has no
+    candidate for that last rule -- without a fallback, every element
+    would open disabled. In that case `res.root` itself -- its shape is
+    `build()`'s actual return value, see `steps.capture_module` -- is
+    emitted specially: opaque (`alpha=1.0`) GREY and enabled, so every
+    part still opens with something visible by default. When a normal
+    trunk child *is* found, root is left to fall through the generic
+    rule above like any other node (root's own `kind` is never `step`/
+    `call`, so it never counts as trunk itself, and is rarely the thing
+    a caller wants highlighted when a real trunk breakdown exists).
     """
     root_trunk = [c for c in res.root.children if c.kind in ("step", "call")]
     last_trunk_id = id(root_trunk[-1]) if root_trunk else None
+    no_root_trunk = last_trunk_id is None
 
     elements: list[SceneElement] = []
     palette_idx = 0
@@ -231,17 +251,21 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
     def walk(node, path: str, parent_kind: str, group: str | None) -> None:
         nonlocal palette_idx
         if node.shape is not None:
-            is_trunk = node.kind in ("step", "call") and parent_kind in ("root", "call")
             verts, faces = _to_arrays(node.shape, tol)
-            if is_trunk:
-                color = GREY
+            if no_root_trunk and node is res.root:
+                color, alpha, enabled = GREY, 1.0, True
             else:
-                color = PALETTE[palette_idx % len(PALETTE)]
-                palette_idx += 1
+                is_trunk = node.kind in ("step", "call") and parent_kind in ("root", "call")
+                if is_trunk:
+                    color = GREY
+                else:
+                    color = PALETTE[palette_idx % len(PALETTE)]
+                    palette_idx += 1
+                alpha, enabled = 0.6, id(node) == last_trunk_id
             elements.append(SceneElement(
                 key=_slug(path.replace("/", "_")), name=path,
-                verts=verts, faces=faces, color=color, alpha=0.6,
-                enabled=id(node) == last_trunk_id, group=group,
+                verts=verts, faces=faces, color=color, alpha=alpha,
+                enabled=enabled, group=group,
             ))
         segments = _path_segments(node.children)
         for child in node.children:
