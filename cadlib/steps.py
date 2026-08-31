@@ -12,6 +12,26 @@ those (line, {var: ref}) snapshots onto `stepplan`'s nodes by name and span.
 Recording holds references only -- no tessellation happens here, so capture
 cost doesn't scale with a part's cutter count.
 
+`capture_module(mod, depth=1)` also expands `call`-kind plan nodes --
+public helper invocations like `body = build_post(post)` -- into subtrees,
+`depth` levels deep. A `call` node's callee is resolved by its call-site
+name in `mod`'s own namespace (`getattr(mod, name, None)`, which is what
+makes an alias or a cross-module import read the same as a same-module
+helper); the resolved function is planned from its *own* module's source
+(so its node linenos land on real file lines, not ones relative to an
+isolated `inspect.getsource(fn)` snippet) and its plan's children hang off
+the call node. A callee that doesn't resolve to a function with
+retrievable source is left as a leaf -- never an error. `depth=0` disables
+expansion entirely.
+
+Binding an expanded subtree's frames matches its own `(file, func_line)`,
+restricted to the invocation whose `call_site` falls inside the call
+node's own statement span. When a helper is called more than once from
+that one call site -- inside a loop -- v1 binds only the LAST invocation;
+earlier calls' shapes are simply not captured for that subtree. This is a
+known limitation, not a bug: distinguishing "which loop iteration" would
+need per-iteration call-site tracking depth expansion doesn't have yet.
+
 Like the rest of `cadlib`, this module must stay importable without pulling
 in cadquery (see `cadlib/__init__.py`'s docstring): cadquery is imported
 lazily, inside `_run_traced`, on first (and only) use.
@@ -177,50 +197,71 @@ def _deepest_containing(root: StepNode, line: int) -> StepNode | None:
     return min(candidates, key=lambda n: n.end_lineno - n.lineno)
 
 
-def _bind(root: StepNode, frames: list[dict[str, Any]]) -> int:
-    """Bind captured shapes onto `root`'s nodes. Returns the unmatched count.
+def _bind_frames(
+    node: StepNode,
+    target_key: tuple[str, int],
+    frames: list[dict[str, Any]],
+    call_span: tuple[int, int] | None = None,
+) -> int:
+    """Bind one function's captured shapes onto `node`'s subtree.
 
-    Only frames belonging to `root`'s own function are consulted -- frames
-    are grouped by `(file, func_line)`, and the root plan matches `build`'s.
-    A frame for any other function traced along the way (a public helper,
-    a private one) has no plan of its own yet (depth expansion is a later
-    task) and is skipped outright, not counted as unmatched.
+    `node` anchors the subtree to search/attach onto: `root` itself for
+    the part's own `build`, or a `call` node once its callee's plan has
+    been hung off `node.children` (depth expansion). `target_key` is that
+    function's own `(file, func_line)` -- frames are grouped by this, same
+    key `_run_traced` records -- so only frames belonging to `node`'s own
+    function are consulted; a frame for any other function traced along
+    the way (a public helper with no plan yet at this depth, a private
+    one) is skipped outright, not counted as unmatched.
+
+    `call_span` is `None` for `build` itself, which `capture_module` only
+    ever invokes once here, so every matching frame is consulted. For an
+    expanded subtree it is the call node's own `(lineno, end_lineno)`:
+    matches are restricted to invocations whose `call_site` falls inside
+    that span, and -- when several invocations share that one call site
+    (a helper called in a loop) -- only the LAST is bound. See the module
+    docstring for why: this is a deliberate v1 limitation, not a bug.
     """
+    matches = [rec for rec in frames if (rec["file"], rec["func_line"]) == target_key]
+    if call_span is not None:
+        lo, hi = call_span
+        matches = [
+            rec
+            for rec in matches
+            if rec["call_site"] is not None and lo <= rec["call_site"][1] <= hi
+        ]
+        matches = matches[-1:]
+
     unmatched = 0
-    target_key = (root.file, root.lineno)
-
-    for rec in frames:
-        if (rec["file"], rec["func_line"]) != target_key:
-            continue
-
+    for rec in matches:
         for line, changes in rec["changes"]:
             for name, ref in changes.items():
                 candidates = [
-                    n for n in walk(root) if n.name == name and n.lineno <= line <= n.end_lineno
+                    n for n in walk(node) if n.name == name and n.lineno <= line <= n.end_lineno
                 ]
                 if candidates:
-                    node = min(candidates, key=lambda n: n.end_lineno - n.lineno)
-                    if node.kind == "loop":
-                        node.children.append(
+                    target_node = min(candidates, key=lambda n: n.end_lineno - n.lineno)
+                    if target_node.kind == "loop":
+                        target_node.children.append(
                             StepNode(
                                 kind="iter",
-                                name=f"iter[{len(node.children)}]",
+                                name=f"iter[{len(target_node.children)}]",
                                 shape=ref,
-                                file=node.file,
+                                file=target_node.file,
                                 lineno=line,
                                 end_lineno=line,
                             )
                         )
                     else:
-                        node.shape = ref  # last write wins
+                        target_node.shape = ref  # last write wins
                 else:
                     unmatched += 1
-                    target = _deepest_containing(root, line)
-                    if target is not None and target.shape is None:
-                        target.shape = ref
+                    fallback = _deepest_containing(node, line)
+                    if fallback is not None and fallback.shape is None:
+                        fallback.shape = ref
 
         if rec["return_value"] is not None:
-            for child in root.children:
+            for child in node.children:
                 if child.name == "return":
                     child.shape = rec["return_value"]
                     break
@@ -228,19 +269,103 @@ def _bind(root: StepNode, frames: list[dict[str, Any]]) -> int:
     return unmatched
 
 
+def _bind(root: StepNode, frames: list[dict[str, Any]]) -> int:
+    """Bind captured shapes onto `root`'s own nodes. See `_bind_frames`."""
+    return _bind_frames(root, (root.file, root.lineno), frames)
+
+
+def _plan_callee(fn: Any) -> StepNode | None:
+    """Plan a resolved callee's own body, for hanging off its `call` node.
+
+    Returns `None` on any resolution failure -- not a plain function, or
+    its source isn't retrievable -- so the caller can leave the `call`
+    node as a leaf. This never raises.
+
+    Parses the callee's *whole module* rather than the isolated
+    `inspect.getsource(fn)` block: a lone function's source starts
+    numbering at line 1, which would desync every node's `lineno` from
+    the real file lines `_run_traced`'s frames report (`co_firstlineno`
+    et al. are always absolute). `inspect.getsource(fn)` is still used as
+    the source-availability gate, matching the failure modes a caller
+    would expect (`OSError`/`TypeError`) for e.g. a builtin or
+    dynamically-generated function.
+    """
+    if not inspect.isfunction(fn):
+        return None
+    try:
+        inspect.getsource(fn)
+        module = inspect.getmodule(fn)
+        if module is None or getattr(module, "__file__", None) is None:
+            return None
+        file = module.__file__
+        source = inspect.getsource(module)
+    except (OSError, TypeError):
+        return None
+    try:
+        return plan_function(source, file=file, func=fn.__name__)
+    except ValueError:
+        return None
+
+
+def _expand_calls(
+    node: StepNode,
+    mod: ModuleType,
+    planned_files: set[str],
+    depth: int,
+    bindings: list[tuple[StepNode, tuple[str, int], tuple[int, int]]],
+) -> None:
+    """Recursively expand `call` nodes in `node`'s subtree, in place.
+
+    A `call` node's callee is resolved by name in `mod`'s namespace --
+    `getattr(mod, node.callee, None)` -- since the call-site name is the
+    only one available statically (see the module docstring). Successful
+    expansion hangs the callee's own plan children off the call node,
+    adds its file to `planned_files` so `_run_traced` will trace it, and
+    recurses one level shallower into the newly attached children -- a
+    helper calling another public helper expands too, up to `depth`.
+    Resolution failure leaves the node untouched (a leaf) and recursion
+    continues into whatever children it already has, at the same depth.
+
+    For each successful expansion, appends `(call_node, target_key,
+    call_span)` to `bindings` -- the inputs `_bind_frames` needs to bind
+    that subtree's own captured frames once tracing has run.
+    """
+    if depth <= 0:
+        return
+    for child in node.children:
+        sub_root = None
+        if child.kind == "call" and child.callee is not None:
+            sub_root = _plan_callee(getattr(mod, child.callee, None))
+        if sub_root is not None:
+            planned_files.add(sub_root.file)
+            child.children = child.children + sub_root.children
+            bindings.append(
+                (child, (sub_root.file, sub_root.lineno), (child.lineno, child.end_lineno))
+            )
+            _expand_calls(child, mod, planned_files, depth - 1, bindings)
+        else:
+            _expand_calls(child, mod, planned_files, depth, bindings)
+
+
 def capture_module(mod: ModuleType, depth: int = 1) -> CaptureResult:
     """Plan `mod.build`, trace one `mod.build()` call, bind shapes.
 
-    `depth` is accepted but not yet acted on -- expanding public calls into
-    subtrees is a later task; here `planned_files` is just `mod`'s own file.
+    `depth` bounds how many levels of `call` nodes (public helpers) expand
+    into subtrees before tracing -- see the module docstring. `depth=0`
+    leaves every `call` node a leaf, as if it were a private helper.
     """
     src = inspect.getsource(mod)
     file = mod.__file__
     root = plan_function(src, file=file, func="build")
     planned_files = {file}
 
+    bindings: list[tuple[StepNode, tuple[str, int], tuple[int, int]]] = []
+    _expand_calls(root, mod, planned_files, depth, bindings)
+
     _, frames, error, error_trace = _run_traced(mod.build, planned_files)
     unmatched = _bind(root, frames)
+    for call_node, target_key, call_span in bindings:
+        unmatched += _bind_frames(call_node, target_key, frames, call_span=call_span)
 
     if error is not None:
         target_key = (root.file, root.lineno)

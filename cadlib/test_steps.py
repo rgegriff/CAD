@@ -124,3 +124,39 @@ def test_active_tracer_is_a_clear_error(tmp_path):
             capture_module(mod)
     finally:
         sys.settrace(None)
+
+
+TWO_LEVEL = """
+import cadquery as cq
+
+def pedestal(size):
+    base = cq.Workplane("XY").box(size, size, 2)
+    base = base.union(cq.Workplane("XY").box(2, 2, 6).translate((0, 0, 4)))
+    return base
+
+def build(p=None):
+    body = pedestal(8.0)
+    body = body.cut(cq.Workplane("XY").circle(0.5).extrude(20).translate((0, 0, -10)))
+    return body
+"""
+
+
+def test_public_call_expands_one_level(tmp_path):
+    res = capture_module(load_fixture(tmp_path, source=TWO_LEVEL, name="fix2"))
+    (call,) = [n for n in walk(res.root) if n.kind == "call"]
+    assert call.callee == "pedestal"
+    inner = [n.name for n in walk(call) if n.kind in ("step", "call")]
+    assert "base" in inner
+
+
+def test_expanded_subtree_binds_inner_shapes(tmp_path):
+    res = capture_module(load_fixture(tmp_path, source=TWO_LEVEL, name="fix3"))
+    (call,) = [n for n in walk(res.root) if n.kind == "call"]
+    base_steps = [n for n in walk(call) if n.name == "base" and n.shape is not None]
+    assert len(base_steps) >= 1
+
+
+def test_depth_zero_keeps_call_as_leaf(tmp_path):
+    res = capture_module(load_fixture(tmp_path, source=TWO_LEVEL, name="fix4"), depth=0)
+    (call,) = [n for n in walk(res.root) if n.kind == "call"]
+    assert call.children == [] and call.shape is not None
