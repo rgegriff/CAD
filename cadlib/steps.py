@@ -38,10 +38,10 @@ class CaptureResult:
 
 def _run_traced(
     fn, planned_files: set[str]
-) -> tuple[Any, list[dict[str, Any]], str | None, tuple[str, int] | None]:
+) -> tuple[Any, list[dict[str, Any]], str | None, list[tuple[str, int, int]]]:
     """Call `fn()` under a trace scoped to `planned_files`.
 
-    Returns `(result_or_None, frames, error, error_line)`:
+    Returns `(result_or_None, frames, error, error_trace)`:
       - `frames` is one record per call into a `planned_files` frame:
         `{"file", "qualname", "func_line", "call_site": (file, line) | None,
         "changes": [(line_just_finished, {var: ref}), ...],
@@ -49,8 +49,16 @@ def _run_traced(
       - `error` is `traceback.format_exc()` if `fn()` raised, else `None`.
         The exception is swallowed here -- frames captured before the raise
         are kept, a partial tree is the feature.
-      - `error_line` is the `(file, lineno)` of the deepest `planned_files`
-        frame active when the exception propagated out, or `None`.
+      - `error_trace` is `[(file, lineno, func_line), ...]`, one entry per
+        `planned_files` frame on the exception's traceback, outermost
+        first -- e.g. `build`'s own frame (at the line it was executing
+        when the raise unwound through it) followed by a same-file
+        helper's frame (at its raise site), if the raise came from one.
+        `func_line` is that frame's `co_firstlineno`, the same key `_bind`
+        groups on, so the caller can pick "the entry that is `build`
+        itself" rather than just the deepest one -- a raise from inside a
+        same-file helper is otherwise invisible to `build`'s own plan,
+        since the helper's lines fall outside every node's span in it.
 
     The global tracer counts on `event == "call"` and returns the local
     tracer only when the frame's file is in `planned_files`, else `None` --
@@ -136,20 +144,23 @@ def _run_traced(
 
     result = None
     error: str | None = None
-    error_line: tuple[str, int] | None = None
+    error_trace: list[tuple[str, int, int]] = []
     sys.settrace(global_tracer)
     try:
         try:
             result = fn()
         except Exception as exc:
             error = traceback.format_exc()
-            for entry in traceback.extract_tb(exc.__traceback__):
-                if entry.filename in planned_files:
-                    error_line = (entry.filename, entry.lineno)
+            tb = exc.__traceback__
+            while tb is not None:
+                code = tb.tb_frame.f_code
+                if code.co_filename in planned_files:
+                    error_trace.append((code.co_filename, tb.tb_lineno, code.co_firstlineno))
+                tb = tb.tb_next
     finally:
         sys.settrace(None)
 
-    return result, frames, error, error_line
+    return result, frames, error, error_trace
 
 
 def _deepest_containing(root: StepNode, line: int) -> StepNode | None:
@@ -228,13 +239,14 @@ def capture_module(mod: ModuleType, depth: int = 1) -> CaptureResult:
     root = plan_function(src, file=file, func="build")
     planned_files = {file}
 
-    _, frames, error, error_line = _run_traced(mod.build, planned_files)
+    _, frames, error, error_trace = _run_traced(mod.build, planned_files)
     unmatched = _bind(root, frames)
 
-    if error is not None and error_line is not None:
-        node = _deepest_containing(root, error_line[1])
-        if node is not None:
-            node.error = error
+    if error is not None:
+        target_key = (root.file, root.lineno)
+        line = next((ln for f, ln, fl in error_trace if (f, fl) == target_key), None)
+        node = _deepest_containing(root, line) if line is not None else None
+        (node or root).error = error
 
     return CaptureResult(root=root, unmatched=unmatched, error=error)
 

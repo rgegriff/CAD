@@ -95,6 +95,25 @@ def test_build_failure_yields_partial_tree(tmp_path):
     assert any(n.shape is not None for n in walk(res.root))   # partial survives
 
 
+def test_error_through_helper_lands_on_the_calling_node(tmp_path):
+    res = capture_module(load_fixture(tmp_path, source="""
+        import cadquery as cq
+
+        def _bad(x):
+            raise RuntimeError("bad hole")
+
+        def build(p=None):
+            body = cq.Workplane("XY").box(5, 5, 5)
+            body = body.cut(_bad(1.0))
+            return body
+    """))
+    assert res.error is not None and "bad hole" in res.error
+    cut = [n for n in walk(res.root) if n.op == "cut"][0]
+    hit = [n for n in walk(res.root) if n.error is not None]
+    assert hit, "no node carries the error"
+    assert any(n.lineno <= cut.lineno <= n.end_lineno for n in hit)
+
+
 def test_active_tracer_is_a_clear_error(tmp_path):
     mod = load_fixture(tmp_path)
     def noop(frame, event, arg):
