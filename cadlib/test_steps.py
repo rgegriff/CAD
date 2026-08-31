@@ -276,3 +276,36 @@ def test_stdlib_helper_call_stays_a_leaf(tmp_path):
     (call,) = [n for n in walk(res.root) if n.kind == "call" and n.callee == "replace"]
     assert call.children == []
     assert not any("dataclasses.py" in (n.file or "") for n in walk(res.root))
+
+
+def test_cornerpart_w_hinge_yields_the_named_cutters():
+    from cadlib.steps import capture
+    res = capture("ikea_lack.cornerpart_w_hinge", depth=0)
+    names = {n.name for n in walk(res.root)}
+    assert {"band", "cyl", "recess", "sweep", "box", "outer"} <= names
+    assert res.error is None
+
+
+def test_cornerpart_every_named_cutter_binds_a_shape():
+    from cadlib.steps import capture
+    res = capture("ikea_lack.cornerpart_w_hinge", depth=0)
+    for want in ("band", "cyl", "recess", "sweep", "box", "outer"):
+        nodes = [n for n in walk(res.root) if n.name == want]
+        assert any(n.shape is not None for n in nodes), want
+
+
+def test_rolling_ring_collapses_loops_and_private_helpers():
+    from cadlib.steps import capture
+    res = capture("rolling_ring_cvt", depth=0)
+    kinds = [n.kind for n in walk(res.root)]
+    assert "loop" in kinds
+    # private factories (_ring/_vcyl/_radial_*) never appear as expanded frames
+    assert not any(n.name.startswith("_") and n.kind == "root" for n in walk(res.root))
+
+
+def test_every_node_carries_a_source_location():
+    from cadlib.steps import capture
+    res = capture("ikea_lack.cornerpart_w_hinge", depth=0)
+    for n in walk(res.root):
+        if n.kind != "iter":
+            assert n.file and n.lineno > 0, (n.kind, n.name)

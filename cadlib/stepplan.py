@@ -154,16 +154,28 @@ def _spine_calls(expr: ast.expr) -> list[ast.Call]:
     return calls
 
 
+_COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+
+
 def _inline_private_calls(value: ast.expr) -> list[tuple[str, ast.Call]]:
     """(callee, call) for each private bare call embedded as an inline
     argument — e.g. `_hole(3)` in `body.cut(_hole(3))` — found anywhere in
     `value` except at the spine positions, since those are a different
-    node's own call, not an operand of it."""
+    node's own call, not an operand of it.
+
+    Does not descend into an embedded comprehension's own body (its `elt`/
+    `key`/`value`/`if`s): a call made there runs once per iteration, not
+    once — `_inline_comprehensions` reports the comprehension itself as one
+    `loop` leaf instead, the same "statically childless" treatment a `for`
+    statement's body gets (see `test_loop_with_inline_private_call_stays_
+    childless`)."""
     spine_ids = {id(c) for c in _spine_calls(value)}
     found: list[tuple[str, ast.Call]] = []
 
     def visit(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
+            if isinstance(child, _COMPREHENSION_TYPES):
+                continue
             if (
                 isinstance(child, ast.Call)
                 and id(child) not in spine_ids
@@ -177,12 +189,49 @@ def _inline_private_calls(value: ast.expr) -> list[tuple[str, ast.Call]]:
     return found
 
 
+def _inline_comprehensions(value: ast.expr) -> list[ast.expr]:
+    """Comprehension expressions (list/set/dict/generator) embedded anywhere
+    in `value` — e.g. the `[knuckle.rotate(...).translate(...) for i in
+    range(3)]` that places N copies of a part with no `for` statement in
+    sight. This is the multi-value analog of a `for` statement: one
+    expression evaluated N times, so it becomes a `loop` leaf the same way —
+    just with no assignment to hang a node off, so it's invented at the
+    comprehension's own site instead, the same way `_inline_private_calls`
+    invents a node for a bare private call with no assignment of its own.
+    Not itself recursed into further: a comprehension's own body is the
+    loop's, not an operand of whatever it's embedded in."""
+    found: list[ast.expr] = []
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, _COMPREHENSION_TYPES):
+                found.append(child)
+                continue
+            visit(child)
+
+    visit(value)
+    return found
+
+
+def _comprehension_name(comp: ast.expr) -> str:
+    """A representative name for a synthesized loop leaf: the base name or
+    bare callee of the comprehension's own per-iteration expression, so it
+    reads like any other node instead of a bare 'loop'."""
+    elt = comp.value if isinstance(comp, ast.DictComp) else comp.elt
+    bare = _bare_callee(elt)
+    if bare is not None:
+        return bare
+    root = _root_expr(elt)
+    return root.id if isinstance(root, ast.Name) else "loop"
+
+
 def _inline_children(value: ast.expr, file: str) -> list[StepNode]:
-    """Synthesized leaf nodes for private calls inline in `value`'s
-    arguments. There is no assignment statement to hang a node off, so a
-    node is invented at the call site — collapsed to a leaf, same as a named
-    private-helper assignment would be."""
-    return [
+    """Synthesized leaf nodes for private calls and comprehensions inline in
+    `value`'s arguments. There is no assignment statement to hang a node off,
+    so a node is invented at the call/comprehension site — collapsed to a
+    leaf, same as a named private-helper assignment (or a `for` statement)
+    would be."""
+    calls = [
         StepNode(
             name=callee,
             kind="operand",
@@ -192,6 +241,17 @@ def _inline_children(value: ast.expr, file: str) -> list[StepNode]:
         )
         for callee, call in _inline_private_calls(value)
     ]
+    loops = [
+        StepNode(
+            name=_comprehension_name(comp),
+            kind="loop",
+            file=file,
+            lineno=comp.lineno,
+            end_lineno=comp.end_lineno or comp.lineno,
+        )
+        for comp in _inline_comprehensions(value)
+    ]
+    return calls + loops
 
 
 def _find_function(tree: ast.Module, func: str) -> ast.FunctionDef:
