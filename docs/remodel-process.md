@@ -43,6 +43,9 @@ in `references/`.
     cad steps <part>              # feature tree of the build: every named
                                   # cutter/intermediate, toggleable in
                                   # polyview --steps, with source lines
+    :CadSteps [part]              # nvim sidebar for the feature tree,
+                                  # with jump-to-source and live polyview
+                                  # integration (see nvim/README.md)
     python tools/sections.py z 35.32 -v   # loop survey at a station (Gen7)
 
 `cad holes` output is paste-ready Python — hole tables are generated, not

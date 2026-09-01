@@ -22,6 +22,8 @@ cad new <part>           # scaffold a new part
 cad watch <part>         # re-run a part's preview on every save
 cad steps <part>         # feature tree of build(): named intermediates,
                          # source lines (--json; polyview --steps renders it)
+cad focus [part]         # set/get the ambient focus (default target for
+                         # :CadSteps in nvim when no part is given)
 cad viewer start|stop|status   # manage the OCP CAD Viewer (--port, default 3939)
 ```
 
@@ -31,6 +33,12 @@ Start the viewer with `cad viewer start` (a standalone `python -m ocp_vscode` on
 port 3939, orbit nav, Z-up — also registers the port so `cad show` connects cleanly),
 or use the VS Code "OCP CAD Viewer" extension. Then `cad show <part>`, `cad watch <part>`,
 or `python -m parts.<part>`.
+
+## nvim plugin
+
+`cad.nvim` is a feature-tree sidebar for neovim that renders `cad steps` output,
+jumps to source lines, and integrates with `cad polyview` over a Unix-socket bus.
+See `nvim/README.md` for setup and usage.
 
 ## Layout
 

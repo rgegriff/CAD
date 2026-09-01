@@ -69,8 +69,8 @@ STATE_DIR = Path.home() / ".cache" / "cad"
 STATE_FILE = STATE_DIR / "polyview_state.json"
 CMD_FILE = STATE_DIR / "polyview_cmd.json"
 VIEWS_FILE = STATE_DIR / "polyview_views.json"    # named camera bookmarks
-# Live socket for the nvim plugin (cadlib/bus.py): same-process command
-# dispatch + pushed events (hello/selection/scene/state/bye), no polling.
+# Live socket for the nvim plugin (cadlib/bus.py): non-blocking Unix socket,
+# commands + events (hello/selection/scene/state/bye), no polling.
 SOCK_FILE = STATE_DIR / "polyview.sock"
 
 RED = (0.90, 0.20, 0.16)
