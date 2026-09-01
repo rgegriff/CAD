@@ -98,10 +98,15 @@ def cmd_watch(args) -> int:
 
 
 def cmd_polyview(args) -> int:
-    from . import polyview
+    from . import focus, polyview
 
+    name = args.name or focus.read()
+    if not name:
+        args.parser.error(
+            "no part given and none focused (cad focus <part>)"
+        )
     return polyview.watch(
-        args.name, components=args.components, heatmap=args.heatmap,
+        name, components=args.components, heatmap=args.heatmap,
         diff=args.diff, tol=args.tol, overage=args.overage,
         animate=args.animate,
         steps_depth=(args.depth if args.steps else None),
@@ -371,10 +376,33 @@ def cmd_whatis(args) -> int:
     return 0
 
 
-def cmd_steps(args) -> int:
-    from cadlib import steps
+def cmd_focus(args) -> int:
+    from . import focus
 
-    res = steps.capture(args.name, depth=args.depth)
+    if args.clear:
+        focus.clear()
+        return 0
+    if args.name:
+        focus.write(args.name)
+        print(f"focused on '{args.name}'")
+        return 0
+    current = focus.read()
+    if current:
+        print(current)
+    else:
+        print("no part focused")
+    return 0
+
+
+def cmd_steps(args) -> int:
+    from cadlib import focus, steps
+
+    name = args.name or focus.read()
+    if not name:
+        args.parser.error(
+            "no part given and none focused (cad focus <part>)"
+        )
+    res = steps.capture(name, depth=args.depth)
     if args.json:
         import json
 
@@ -507,6 +535,13 @@ def main(argv=None) -> int:
     p_show.add_argument("name")
     p_show.set_defaults(func=cmd_show)
 
+    p_focus = sub.add_parser("focus", help="set or show the current focused part")
+    p_focus.add_argument("name", nargs="?", default=None,
+                         help="part name to focus on")
+    p_focus.add_argument("--clear", action="store_true",
+                         help="clear the focused part")
+    p_focus.set_defaults(func=cmd_focus)
+
     p_build = sub.add_parser("build", help="export part(s) to disk")
     p_build.add_argument("names", nargs="*", help="part names (default: all)")
     p_build.add_argument("--out", default="build", help="output dir (default: build)")
@@ -544,7 +579,8 @@ def main(argv=None) -> int:
     p_pv = sub.add_parser(
         "polyview", help="native desktop preview (polyscope) with live reload"
     )
-    p_pv.add_argument("name")
+    p_pv.add_argument("name", nargs="?", default=None,
+                      help="part name (default: current focused part)")
     p_pv.add_argument(
         "--components", action="store_true",
         help="also register the part's components() as toggleable structures",
@@ -647,7 +683,8 @@ def main(argv=None) -> int:
     p_st = sub.add_parser(
         "steps", help="feature tree of a part's build(): named intermediates + source lines"
     )
-    p_st.add_argument("name")
+    p_st.add_argument("name", nargs="?", default=None,
+                      help="part name (default: current focused part)")
     p_st.add_argument("--depth", type=int, default=1,
                       help="levels of public helper calls to expand (0 = none)")
     p_st.add_argument("--json", action="store_true", help="machine-readable tree")
@@ -722,6 +759,7 @@ def main(argv=None) -> int:
     p_cav.set_defaults(func=cmd_cavity)
 
     args = parser.parse_args(argv)
+    args.parser = parser
     return args.func(args)
 
 
