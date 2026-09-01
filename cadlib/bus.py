@@ -37,6 +37,11 @@ class Bus:
         self.sock_path = Path(sock_path)
         self.clients: list[socket.socket] = []
         self._inbufs: dict[socket.socket, bytes] = {}
+        # Sent to each client individually the moment it's accepted (not a
+        # one-shot broadcast — the caller may set/replace this any time
+        # before or during the server's life, e.g. polyview refreshing it
+        # with a new part/names after every rebuild). None = no greeting.
+        self.greeting: dict | None = None
 
         if self.sock_path.exists():
             probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -92,6 +97,13 @@ class Bus:
                 self._sel.register(sock, selectors.EVENT_READ)
                 self.clients.append(sock)
                 self._inbufs[sock] = b""
+                if self.greeting is not None:
+                    # Per-client, not a broadcast: this is the only way a
+                    # "you just connected" event can ever reach anyone —
+                    # broadcast() only reaches sockets already in
+                    # self.clients, and a client can't be in that list
+                    # before this very accept() call adds it.
+                    self._send_line(sock, (json.dumps(self.greeting) + "\n").encode())
         except BlockingIOError:
             pass                      # no more pending connections this frame
         except OSError as exc:
@@ -148,13 +160,23 @@ class Bus:
     def _broadcast(self, event: dict) -> None:
         payload = (json.dumps(event) + "\n").encode()
         for sock in list(self.clients):
-            try:
-                sent = sock.send(payload)
-            except (BlockingIOError, BrokenPipeError, ConnectionResetError, OSError):
-                self._drop(sock)
-                continue
-            if sent < len(payload):
-                self._drop(sock)
+            self._send_line(sock, payload)
+
+    def _send_line(self, sock: socket.socket, payload: bytes) -> None:
+        """One `send()` attempt to `sock`: a full kernel buffer (dead/
+        stalled client) or any socket error drops it rather than queueing
+        the remainder in userspace, and a short write is treated the same
+        way — a partial line would otherwise corrupt line-framing for
+        whatever this client reads next. Shared by `_broadcast` (every
+        connected client) and `_accept` (the accept-time greeting, sent to
+        just the one client that triggered it)."""
+        try:
+            sent = sock.send(payload)
+        except (BlockingIOError, BrokenPipeError, ConnectionResetError, OSError):
+            self._drop(sock)
+            return
+        if sent < len(payload):
+            self._drop(sock)
 
     def _drop(self, sock: socket.socket) -> None:
         if sock not in self.clients:

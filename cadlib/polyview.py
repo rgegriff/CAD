@@ -537,7 +537,13 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
         print("bus: another polyview owns the socket — running without one")
         bus = None
     else:
-        bus.broadcast({"event": "hello", "part": name, "names": names})
+        # A one-shot broadcast() here would reach nobody: clients only join
+        # via poll()'s _accept(), and poll() first runs inside on_frame,
+        # after ps.show() starts the loop below — Bus.clients is always
+        # empty at this point. `greeting` is Bus's per-client answer: sent
+        # the moment each client is actually accepted (see poll_worker for
+        # the refresh after every rebuild).
+        bus.greeting = {"event": "hello", "part": name, "names": names}
 
     views = _load_views(name)
     state = {"mtimes": snapshot(), "next_poll": 0.0, "names": names,
@@ -578,6 +584,9 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
                     state["anim"]["values"].setdefault(k, c[2])
             if bus is not None:
                 bus.broadcast({"event": "scene", "part": name, "names": state["names"]})
+                # keep the accept-time greeting in sync so a client that
+                # connects AFTER this rebuild still gets the current names
+                bus.greeting = {"event": "hello", "part": name, "names": state["names"]}
             print("scene refreshed")
         else:
             print(f"rebuild failed (exit {rc}) — keeping the previous scene")

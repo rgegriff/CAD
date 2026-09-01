@@ -256,3 +256,49 @@ def test_dispatch_commands_accepts_a_list_like_bus_poll_returns():
     ps = _FakePS()
     _dispatch_commands(ps, "part", {}, {}, [])
     assert ps.screenshots == []
+
+
+# --- accept-time greeting: fix round 1. The old design broadcast "hello"
+# once right after Bus() creation, before ps.show() ever starts the frame
+# loop that calls poll() (which is what actually accepts clients) — so
+# Bus.clients was always empty at broadcast time and the event could never
+# reach anyone. Fixed by sending a per-client greeting at accept() time
+# instead of a one-shot broadcast.
+
+
+def test_greeting_sent_to_newly_accepted_client(tmp_path):
+    bus = Bus(tmp_path / "t.sock")
+    bus.greeting = {"event": "hello", "part": "x", "names": ["a"]}
+    try:
+        c = client(tmp_path / "t.sock")
+        try:
+            for _ in range(20):
+                bus.poll()
+                if bus.clients:
+                    break
+            f = c.makefile()
+            assert json.loads(f.readline()) == bus.greeting
+            bus.broadcast({"event": "state", "t": 1})
+            assert json.loads(f.readline()) == {"event": "state", "t": 1}
+        finally:
+            c.close()
+    finally:
+        bus.close()
+
+
+def test_no_greeting_when_unset(tmp_path):
+    bus = Bus(tmp_path / "t.sock")
+    try:
+        c = client(tmp_path / "t.sock")
+        try:
+            for _ in range(20):
+                bus.poll()
+                if bus.clients:
+                    break
+            bus.broadcast({"event": "scene", "part": "x"})
+            line = c.makefile().readline()
+            assert json.loads(line) == {"event": "scene", "part": "x"}
+        finally:
+            c.close()
+    finally:
+        bus.close()
