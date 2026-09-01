@@ -61,6 +61,7 @@ with a change gate — the polyscope query is a cheap struct read).
 
 ```python
 class Bus:
+    greeting: dict | None                       # sent to each client at accept time, not broadcast
     def __init__(self, sock_path: Path): ...   # bind, listen, non-blocking
     def poll(self) -> list[dict]:              # accept + drain client lines -> commands
     def broadcast(self, event: dict) -> None:  # ndjson to every live client

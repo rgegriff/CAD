@@ -286,6 +286,56 @@ def test_greeting_sent_to_newly_accepted_client(tmp_path):
         bus.close()
 
 
+def test_slow_client_drop_broadcast_survives(tmp_path):
+    """Spec (`docs/superpowers/specs/2026-09-01-nvim-link-bus-design.md`,
+    §Testing): 'connect, command drain, broadcast, slow-client drop,
+    stale-socket rebind'. A client that never reads eventually fills its
+    kernel receive buffer; `broadcast()`'s one-`send()`-attempt-per-client
+    design (never queues in userspace) must drop THAT client without
+    raising, while the bus keeps running and a well-behaved second client
+    keeps being served."""
+    p = tmp_path / "t.sock"
+    bus = Bus(p)
+    try:
+        slow, fine = client(p), client(p)
+        try:
+            for _ in range(20):
+                bus.poll()
+                if len(bus.clients) == 2:
+                    break
+            assert len(bus.clients) == 2
+
+            fine.setblocking(False)
+            big = {"event": "state", "pad": "x" * 65536}
+            for _ in range(400):                      # never read by `slow`
+                bus.broadcast(big)                     # fills its kernel buffer
+                try:                                    # `fine` drains -> never fills
+                    while fine.recv(1 << 20):
+                        pass
+                except BlockingIOError:
+                    pass
+                if len(bus.clients) == 1:
+                    break
+
+            # `bus.clients` holds the server-accepted sockets, not `slow`/
+            # `fine` themselves, so identity can't be checked directly --
+            # exactly one of the two must have been dropped (the one that
+            # never drained), and the functional check below proves it
+            # wasn't `fine`.
+            assert len(bus.clients) == 1
+
+            marker = {"event": "state", "t": "still-alive"}
+            bus.broadcast(marker)                      # bus itself still alive
+            fine.setblocking(True)
+            fine.settimeout(2.0)
+            assert json.loads(fine.makefile().readline()) == marker  # `fine` still served
+        finally:
+            slow.close()
+            fine.close()
+    finally:
+        bus.close()
+
+
 def test_no_greeting_when_unset(tmp_path):
     bus = Bus(tmp_path / "t.sock")
     try:
@@ -302,3 +352,37 @@ def test_no_greeting_when_unset(tmp_path):
             c.close()
     finally:
         bus.close()
+
+
+# --- I1: a non-BusBusy failure from Bus.__init__ must not vanish or crash
+# the caller. `polyview.py` only special-cases BusBusy and now broadens to
+# a bare `except OSError` for everything else, so what matters here is that
+# Bus() actually RAISES an OSError (not silently succeeds, not some other
+# exception type) for a socket path that can't be probed/rebound cleanly.
+
+
+def test_sock_path_is_a_directory_raises_oserror(tmp_path):
+    # A directory sitting at the socket path: `sock_path.exists()` is True,
+    # so `__init__` probes it. The probe-connect refuses (same as a stale
+    # socket file) and the "stale -- unlink and rebind" recovery then fails
+    # on its own: `Path.unlink()` on a directory raises `IsADirectoryError`
+    # (missing_ok only suppresses FileNotFoundError). That's exactly the
+    # kind of OSError this needs to surface as -- not a BusBusy, and not an
+    # exception type polyview.py's launch code doesn't expect.
+    p = tmp_path / "t.sock"
+    p.mkdir()
+    with pytest.raises(OSError):
+        Bus(p)
+
+
+# A probe-connect TIMEOUT (a wedged owner: bound and listening, but stuck
+# and never accept()ing) is spec'd to raise BusBusy too -- ruling: a wedged
+# owner still OWNS the socket, so this must not be treated as "stale, safe
+# to steal" the way a refused connection is. Not covered by an automated
+# test here: simulating it cheaply would need a listener whose accept
+# queue is genuinely full and blocking the next connect() up to the
+# timeout. Verified empirically on this Linux/glibc combination: a full
+# AF_UNIX listen backlog makes a second connect() raise BlockingIOError
+# immediately rather than block, so there's no cheap way to force the
+# actual TimeoutError branch in-process. The `except TimeoutError: raise
+# BusBusy` line in `cadlib/bus.py` is covered by inspection instead.

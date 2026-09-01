@@ -50,6 +50,12 @@ class Bus:
                 probe.connect(str(self.sock_path))
             except (ConnectionRefusedError, FileNotFoundError):
                 self.sock_path.unlink(missing_ok=True)   # stale — nobody's listening
+            except TimeoutError:
+                # A wedged owner is still an OWNER: it holds the socket, it's
+                # just not accept()ing right now. Unlinking and stealing the
+                # path here would leave two processes racing to bind it, so
+                # this is BusBusy too — not the "stale, rebind" path above.
+                raise BusBusy(f"{self.sock_path} is not responding (probe timed out)") from None
             else:
                 raise BusBusy(f"{self.sock_path} is already served")
             finally:

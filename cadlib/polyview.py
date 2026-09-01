@@ -488,14 +488,14 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
     from cadlib import registry
 
     mod = registry.load_part(name)
+    if animate and steps_depth is None and not hasattr(mod, "animation"):
+        print(f"part '{name}' has no animation() — nothing to animate")
+        return 1
     try:
         from cadlib import focus
         focus.write(name)
     except Exception:
         pass
-    if animate and steps_depth is None and not hasattr(mod, "animation"):
-        print(f"part '{name}' has no animation() — nothing to animate")
-        return 1
     watched = Path(mod.__file__).parent
     scene_file = STATE_DIR / f"polyview_scene_{os.getpid()}.pkl"
 
@@ -540,6 +540,12 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
         bus = Bus(SOCK_FILE)
     except BusBusy:
         print("bus: another polyview owns the socket — running without one")
+        bus = None
+    except OSError as exc:
+        # The bus is additive: a directory sitting at the socket path, a
+        # permissions problem, or any other OSError from Bus.__init__ must
+        # never take the whole launch down with it.
+        print(f"bus: {exc} — running without one")
         bus = None
     else:
         # A one-shot broadcast() here would reach nobody: clients only join
@@ -615,9 +621,17 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
         sel = _read_selection(ps)
         sel_key = (sel["structure"], sel["index"]) if sel is not None else None
         if sel_key != state["last_sel"]:
+            had_sel = state["last_sel"] is not None
             state["last_sel"] = sel_key
-            if sel is not None and bus is not None:
-                bus.broadcast({"event": "selection", **sel})
+            if bus is not None:
+                if sel is not None:
+                    bus.broadcast({"event": "selection", **sel})
+                elif had_sel:
+                    # selected -> cleared: without this, `last_selection` on
+                    # the nvim side (and anyone else's "current selection")
+                    # is stale forever the moment polyscope's selection is
+                    # cleared, since no event ever fires to say so.
+                    bus.broadcast({"event": "selection", "structure": None})
 
         now = time.time()
         if now < state["next_poll"]:
