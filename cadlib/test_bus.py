@@ -18,13 +18,16 @@ def test_command_roundtrip(tmp_path):
     bus = Bus(tmp_path / "t.sock")
     try:
         c = client(tmp_path / "t.sock")
-        c.sendall(b'{"cmd": "toggle", "name": "build/cyl", "enabled": true}\n')
-        cmds = []
-        for _ in range(20):                      # poll until delivered
-            cmds = bus.poll()
-            if cmds:
-                break
-        assert cmds == [{"cmd": "toggle", "name": "build/cyl", "enabled": True}]
+        try:
+            c.sendall(b'{"cmd": "toggle", "name": "build/cyl", "enabled": true}\n')
+            cmds = []
+            for _ in range(20):                      # poll until delivered
+                cmds = bus.poll()
+                if cmds:
+                    break
+            assert cmds == [{"cmd": "toggle", "name": "build/cyl", "enabled": True}]
+        finally:
+            c.close()
     finally:
         bus.close()
 
@@ -33,16 +36,19 @@ def test_partial_lines_buffer_until_newline(tmp_path):
     bus = Bus(tmp_path / "t.sock")
     try:
         c = client(tmp_path / "t.sock")
-        c.sendall(b'{"cmd": "meas')
-        bus.poll()
-        assert bus.poll() == []
-        c.sendall(b'ure_clear"}\n')
-        cmds = []
-        for _ in range(20):
-            cmds = bus.poll()
-            if cmds:
-                break
-        assert cmds == [{"cmd": "measure_clear"}]
+        try:
+            c.sendall(b'{"cmd": "meas')
+            bus.poll()
+            assert bus.poll() == []
+            c.sendall(b'ure_clear"}\n')
+            cmds = []
+            for _ in range(20):
+                cmds = bus.poll()
+                if cmds:
+                    break
+            assert cmds == [{"cmd": "measure_clear"}]
+        finally:
+            c.close()
     finally:
         bus.close()
 
@@ -51,14 +57,18 @@ def test_broadcast_reaches_all_clients(tmp_path):
     bus = Bus(tmp_path / "t.sock")
     try:
         c1, c2 = client(tmp_path / "t.sock"), client(tmp_path / "t.sock")
-        for _ in range(20):
-            bus.poll()                            # accept both
-            if len(bus.clients) == 2:
-                break
-        bus.broadcast({"event": "scene", "part": "x"})
-        for c in (c1, c2):
-            line = c.makefile().readline()
-            assert json.loads(line) == {"event": "scene", "part": "x"}
+        try:
+            for _ in range(20):
+                bus.poll()                            # accept both
+                if len(bus.clients) == 2:
+                    break
+            bus.broadcast({"event": "scene", "part": "x"})
+            for c in (c1, c2):
+                line = c.makefile().readline()
+                assert json.loads(line) == {"event": "scene", "part": "x"}
+        finally:
+            c1.close()
+            c2.close()
     finally:
         bus.close()
 
@@ -67,13 +77,35 @@ def test_bad_json_line_dropped_client_survives(tmp_path):
     bus = Bus(tmp_path / "t.sock")
     try:
         c = client(tmp_path / "t.sock")
-        c.sendall(b'not json\n{"cmd": "measure_clear"}\n')
-        cmds = []
-        for _ in range(20):
-            cmds += bus.poll()
-            if cmds:
-                break
-        assert cmds == [{"cmd": "measure_clear"}]
+        try:
+            c.sendall(b'not json\n{"cmd": "measure_clear"}\n')
+            cmds = []
+            for _ in range(20):
+                cmds += bus.poll()
+                if cmds:
+                    break
+            assert cmds == [{"cmd": "measure_clear"}]
+        finally:
+            c.close()
+    finally:
+        bus.close()
+
+
+def test_non_utf8_line_dropped_client_survives(tmp_path):
+    bus = Bus(tmp_path / "t.sock")
+    try:
+        c = client(tmp_path / "t.sock")
+        try:
+            c.sendall(b"\xff\xfe\xfa\n" + b'{"cmd": "measure_clear"}\n')
+            cmds = []
+            for _ in range(20):
+                cmds += bus.poll()
+                if cmds:
+                    break
+            assert cmds == [{"cmd": "measure_clear"}]
+            assert len(bus.clients) == 1           # bad line dropped, client survives
+        finally:
+            c.close()
     finally:
         bus.close()
 
@@ -107,11 +139,14 @@ def test_close_is_idempotent_and_sends_bye(tmp_path):
     p = tmp_path / "t.sock"
     bus = Bus(p)
     c = client(p)
-    for _ in range(20):
-        bus.poll()
-        if len(bus.clients) == 1:
-            break
-    bus.close()
-    bus.close()
-    assert json.loads(c.makefile().readline()) == {"event": "bye"}
-    assert not p.exists()
+    try:
+        for _ in range(20):
+            bus.poll()
+            if len(bus.clients) == 1:
+                break
+        bus.close()
+        bus.close()
+        assert json.loads(c.makefile().readline()) == {"event": "bye"}
+        assert not p.exists()
+    finally:
+        c.close()

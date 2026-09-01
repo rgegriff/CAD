@@ -79,7 +79,9 @@ class Bus:
             sock = key.fileobj
             try:
                 self._read(sock, commands)
-            except Exception:
+            except Exception as exc:
+                print(f"cadlib.bus: dropping client after unexpected error: {exc!r}",
+                      file=sys.stderr)
                 self._drop(sock)
 
     def _accept(self) -> None:
@@ -92,25 +94,28 @@ class Bus:
                 self._inbufs[sock] = b""
         except BlockingIOError:
             pass                      # no more pending connections this frame
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"cadlib.bus: accept() suppressed {exc!r}", file=sys.stderr)
 
     def _read(self, sock: socket.socket, commands: list[dict]) -> None:
         try:
             data = sock.recv(_RECV_CHUNK)
         except BlockingIOError:
             return                    # nothing available right now
-        except OSError:
+        except OSError as exc:
+            print(f"cadlib.bus: dropping client after recv error: {exc!r}", file=sys.stderr)
             self._drop(sock)
             return
 
         if not data:
-            self._drop(sock)          # empty read = orderly disconnect
+            self._drop(sock)          # empty read = orderly disconnect, nothing to note
             return
 
         *lines, rest = (self._inbufs[sock] + data).split(b"\n")
         if len(rest) > _MAX_LINE:
-            self._drop(sock)          # unterminated line grew past the cap
+            print(f"cadlib.bus: dropping client — unterminated line exceeded "
+                  f"{_MAX_LINE} bytes", file=sys.stderr)
+            self._drop(sock)
             return
         self._inbufs[sock] = rest
 
@@ -118,9 +123,13 @@ class Bus:
             if not line.strip():
                 continue
             try:
+                # bytes -> str decoding happens inside json.loads; a client is free to
+                # send garbage that isn't even valid UTF-8, which raises UnicodeDecodeError
+                # (a ValueError, NOT a JSONDecodeError) — both are "this line is junk",
+                # neither should cost the client its connection.
                 commands.append(json.loads(line))
-            except json.JSONDecodeError:
-                print(f"cadlib.bus: dropping malformed JSON line: {line!r}",
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                print(f"cadlib.bus: dropping malformed line {line!r}: {exc!r}",
                       file=sys.stderr)
 
     def broadcast(self, event: dict) -> None:
