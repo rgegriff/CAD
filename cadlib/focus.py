@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import registry
-
 FOCUS_FILE = Path.home() / ".cache" / "cad" / "focus"
 
 
@@ -28,6 +26,8 @@ def write(name: str, path: Path | None = None) -> None:
 
     Raises ValueError if the part does not exist.
     """
+    from cadlib import registry
+
     path = path or FOCUS_FILE
     parts = registry.discover_parts()
     if name not in parts:
