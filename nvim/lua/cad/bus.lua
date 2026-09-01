@@ -1,0 +1,81 @@
+-- Talks to polyview's Unix-socket event bus (cadlib/bus.py) over
+-- `vim.uv.new_pipe()`: reconnect-with-backoff, ndjson line framing, and a
+-- fire-and-forget `send`. A singleton (like cad.tree) since there is one
+-- polyview socket and one nvim session talking to it -- `tree.lua`'s `t`/
+-- `gs` keymaps reach into `M.connected`/`M.last_selection` directly rather
+-- than threading a client instance around.
+local M = { pipe = nil, connected = false, last_selection = nil, _n = 0 }
+
+-- Accumulate `chunk` onto `state.buf` and peel off complete '\n'-terminated
+-- lines one at a time (ndjson: exactly one JSON object per line, per the
+-- socket protocol). A line that fails to decode is dropped rather than
+-- raised -- one bad frame can't take the whole connection down. `selection`
+-- events are additionally cached on `M` unconditionally, whether or not
+-- auto-follow is on, so `gs` (jump to last known selection) always has
+-- something to jump to once at least one has arrived.
+local function dispatch(handlers, chunk, state)
+  state.buf = state.buf .. chunk
+  while true do
+    local line, rest = state.buf:match("^(.-)\n(.*)$")
+    if not line then break end
+    state.buf = rest
+    local ok, ev = pcall(vim.json.decode, line)
+    if ok and ev then
+      if ev.event == "selection" then M.last_selection = ev end
+      vim.schedule(function() handlers.on_event(ev) end)
+    end
+  end
+end
+
+-- Connect to `sock_path` (already-expanded, e.g. ~/.cache/cad/polyview.sock)
+-- and keep reconnecting forever. Two distinct backoffs:
+--   - a failed CONNECT (socket absent -- polyview isn't running, or the
+--     path is stale) backs off geometrically: 1s * 2^n, capped at 30s;
+--     `M._n` resets to 0 the moment a connection actually succeeds.
+--   - a connection that succeeds and later CLOSES (polyview quit, or
+--     `bye`'d) retries at a fixed 1s instead -- it was just alive a moment
+--     ago, no reason to make the user wait out a big backoff for the same
+--     window to come back.
+-- `handlers.on_status` only fires on those two real transitions ("connected"
+-- the moment a pipe:connect succeeds, "down" the moment a live one closes)
+-- -- never during the initial connect-failed retry loop -- so a header
+-- bound to it reads "bus: off" (its own separate default, never touched by
+-- this module) until the very first connection ever lands, rather than
+-- flickering through "down" on every failed retry before polyview starts.
+function M.connect(sock_path, handlers)
+  local state = { buf = "" }
+  local pipe = vim.uv.new_pipe(false)
+  pipe:connect(sock_path, function(err)
+    if err then
+      pipe:close()
+      M._n = M._n + 1
+      local delay = math.min(30000, 1000 * 2 ^ M._n)
+      vim.defer_fn(function() M.connect(sock_path, handlers) end, delay)
+      return
+    end
+    M.pipe, M.connected, M._n = pipe, true, 0
+    vim.schedule(function() handlers.on_status("connected") end)
+    pipe:read_start(function(rerr, chunk)
+      if rerr or not chunk then                  -- closed: back to reconnect loop
+        M.connected, M.pipe = false, nil
+        pipe:close()
+        vim.schedule(function() handlers.on_status("down") end)
+        vim.defer_fn(function() M.connect(sock_path, handlers) end, 1000)
+        return
+      end
+      dispatch(handlers, chunk, state)
+    end)
+  end)
+end
+
+-- Write `cmd` (a file-inbox-schema table, e.g. {cmd="toggle", ...}) as one
+-- ndjson line. Returns false -- without raising -- when there is no live
+-- connection, so callers (tree.lua's `t` keymap) can fall back to the
+-- cmd-inbox file instead of silently dropping the command.
+function M.send(cmd)
+  if not (M.connected and M.pipe) then return false end
+  M.pipe:write(vim.json.encode(cmd) .. "\n")
+  return true
+end
+
+return M

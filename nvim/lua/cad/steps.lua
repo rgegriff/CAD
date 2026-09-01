@@ -24,16 +24,24 @@ end
 -- Only a JSON parse failure or a missing `root` (no tree at all -- e.g.
 -- the part name itself didn't resolve) falls through to the error notify.
 function M.fetch(cad_bin, part, depth, cb)
-  vim.system({ cad_bin, "steps", "--json", "--depth", tostring(depth), part },
+  -- `vim.system` raises a synchronous Lua error (a raw traceback) when
+  -- `cad_bin` doesn't resolve to a real executable (ENOENT) -- pcall the
+  -- spawn itself so a misconfigured `opts.cad_bin` degrades to a friendly
+  -- notify instead of taking `:CadSteps` down with it (carried fix from
+  -- Task 6's review; same pattern in init.lua's `:CadFocus`).
+  local ok = pcall(vim.system, { cad_bin, "steps", "--json", "--depth", tostring(depth), part },
     { text = true },
     vim.schedule_wrap(function(out)
-      local ok, decoded = pcall(vim.json.decode, out.stdout)
-      if ok and decoded and decoded.root then
+      local decode_ok, decoded = pcall(vim.json.decode, out.stdout)
+      if decode_ok and decoded and decoded.root then
         cb(decoded)                       -- exit 1 + json = partial tree
       else
         vim.notify("cad steps failed: " .. (out.stderr or ""), vim.log.levels.ERROR)
       end
     end))
+  if not ok then
+    vim.notify("cad binary not found: " .. cad_bin .. " — set opts.cad_bin", vim.log.levels.ERROR)
+  end
 end
 
 return M

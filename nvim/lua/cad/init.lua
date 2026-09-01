@@ -39,9 +39,52 @@ local function resolve_part(arg)
   return require("cad.steps").infer_part(vim.api.nvim_buf_get_name(0))
 end
 
+-- Wires polyview's socket bus into the sidebar: `state` events replace
+-- `tree.enabled` wholesale (it's always the FULL current structure map, not
+-- a delta) and re-render so `t`'s optimistic flip gets corrected if it
+-- guessed wrong; `scene` (a live-reload re-apply) marks the sidebar
+-- `[stale]` rather than auto-refreshing (a rebuild can be slow -- `r`
+-- refreshes on demand); `selection` jumps the sidebar only when auto-follow
+-- (`a`) is on -- `bus.lua` itself already caches every selection
+-- unconditionally for `gs`, on-demand, regardless of follow. `hello`/`bye`
+-- need no handling here: connection status alone (`on_status`, below)
+-- already drives the header, and `bye` surfaces as the same "down"
+-- transition as any other socket close.
+local function on_bus_event(tree, ev)
+  if ev.event == "state" then
+    if ev.structures then
+      tree.enabled = ev.structures
+    end
+    tree.render()
+  elseif ev.event == "scene" then
+    tree.stale = true
+    tree.render()
+  elseif ev.event == "selection" and tree.follow then
+    local node = tree.by_ps_name[ev.structure]
+    if node then
+      tree.jump(node)
+    end
+  end
+end
+
 function M.setup(opts)
   M.opts = vim.tbl_extend("force", M.opts, opts or {})
-  require("cad.tree").width = M.opts.width
+  local tree = require("cad.tree")
+  tree.width = M.opts.width
+
+  -- Connect immediately at setup() time, whether or not the sidebar has
+  -- ever been opened -- `tree.render()` no-ops until there's a buffer, so
+  -- this is safe to fire early and just means the header is already
+  -- accurate ("bus: connected") the first time `:CadSteps` opens it.
+  require("cad.bus").connect(vim.fn.expand("~/.cache/cad/polyview.sock"), {
+    on_status = function(status)
+      tree.bus_status = status
+      tree.render()
+    end,
+    on_event = function(ev)
+      on_bus_event(tree, ev)
+    end,
+  })
 
   vim.api.nvim_create_user_command("CadSteps", function(cmd)
     local part = resolve_part(cmd.args)
@@ -66,13 +109,21 @@ function M.setup(opts)
     if cmd.args ~= "" then
       table.insert(args, cmd.args)
     end
-    vim.system(args, { text = true }, vim.schedule_wrap(function(out)
+    -- `vim.system` raises a synchronous Lua error (a raw traceback) when
+    -- `cad_bin` doesn't resolve to a real executable (ENOENT) -- pcall it
+    -- so a misconfigured `opts.cad_bin` degrades to a friendly notify
+    -- instead of taking the command down (matches steps.lua's fetch, same
+    -- carried fix from Task 6's review).
+    local ok = pcall(vim.system, args, { text = true }, vim.schedule_wrap(function(out)
       if out.code == 0 then
         vim.notify(vim.trim(out.stdout or ""))
       else
         vim.notify("cad focus failed: " .. (out.stderr or ""), vim.log.levels.ERROR)
       end
     end))
+    if not ok then
+      vim.notify("cad binary not found: " .. M.opts.cad_bin .. " — set opts.cad_bin", vim.log.levels.ERROR)
+    end
   end, { nargs = "?", desc = "Set or show the ambient cad focus part" })
 end
 

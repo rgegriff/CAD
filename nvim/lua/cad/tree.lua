@@ -15,6 +15,9 @@ local M = {
   by_extmark = {},          -- 1-based buffer line -> node, rebuilt every render()
   by_ps_name = {},          -- node.ps_name -> node, rebuilt every render()
   collapsed = {},           -- node.path -> true, survives across renders/refreshes
+  enabled = {},             -- node.ps_name -> bool, replaced wholesale from each `state` event (Task 7); absent key -> assume disabled
+  follow = false,           -- auto-follow polyview's `selection` events into a jump (Task 7's `a` keymap)
+  bus_status = "off",       -- "off" | "connected" | "down" -- set by init.lua's bus on_status handler
 }
 
 local ns = vim.api.nvim_create_namespace("cad_tree")
@@ -139,6 +142,47 @@ local function setup_keymaps(buf)
       vim.api.nvim_win_close(M.win, true)
     end
   end)
+  -- Toggle the node's polyview structure. Desired state is the opposite of
+  -- what the last `state` event said it was (absent -> assume disabled, so
+  -- a first press on a never-reported structure turns it ON); applied
+  -- optimistically to `M.enabled` before the next `state` event confirms
+  -- (or corrects) it, so the marker flips immediately rather than waiting
+  -- out the bus's 0.5s cadence. Goes over the socket when connected; falls
+  -- back to the cmd-inbox file (a JSON LIST, same schema polyview's file
+  -- inbox already reads) when it isn't -- the sidebar works with no bus.
+  map(buf, "t", function()
+    local node = M.node_at_cursor()
+    if not node then return end
+    local want = not M.enabled[node.ps_name]
+    local cmd = { cmd = "toggle", name = node.ps_name, enabled = want }
+    if not require("cad.bus").send(cmd) then
+      local inbox = vim.fn.expand("~/.cache/cad/polyview_cmd.json")
+      vim.fn.writefile({ vim.json.encode({ cmd }) }, inbox) -- file holds a LIST
+    end
+    M.enabled[node.ps_name] = want -- optimistic; state event corrects
+    M.render()
+  end)
+  -- Auto-follow toggle: when on, init.lua's bus `on_event` jumps the
+  -- sidebar to whatever polyview selects, live. Purely local state -- it
+  -- doesn't need a bus connection to flip (there's simply nothing to
+  -- follow until one exists).
+  map(buf, "a", function()
+    M.follow = not M.follow
+    M.render()
+  end)
+  -- Jump to polyview's last selection on demand, regardless of auto-follow.
+  -- `bus.last_selection` is set from the socket the moment any `selection`
+  -- event arrives (see bus.lua), independent of whether follow is on.
+  map(buf, "gs", function()
+    local sel = require("cad.bus").last_selection
+    if not sel then
+      return vim.notify("polyview not connected / nothing selected")
+    end
+    local node = M.by_ps_name[sel.structure]
+    if node then
+      M.jump(node)
+    end
+  end)
 end
 
 -- Redraw the whole buffer from `M.nodes` + `M.collapsed`. The buffer is
@@ -157,7 +201,7 @@ function M.render()
 
   local part = (M.nodes and M.nodes.part) or "?"
   table.insert(lines, "cad: " .. part)
-  table.insert(lines, "bus: off") -- placeholder; Task 7 wires the real bus client
+  table.insert(lines, "bus: " .. M.bus_status)
   table.insert(lines, M.stale and "[stale]" or "")
   if M.nodes and M.nodes.unmatched and M.nodes.unmatched > 0 then
     table.insert(lines, M.nodes.unmatched .. " shape(s) unmatched to a plan node")

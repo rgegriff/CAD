@@ -3,11 +3,13 @@
 A repo-resident nvim plugin: a feature-tree sidebar for `cad steps`, with
 jump-to-source. Pure Lua, nvim ≥ 0.10, no external dependencies.
 
-This is the standalone half of the plugin (polyview bus wiring is a later
-task) -- the sidebar header shows `bus: off` as a placeholder until that
-lands. Everything else here works today: fetching a part's feature tree,
-rendering it as a collapsible outline, and jumping to the source line
-behind any node.
+Fetches a part's feature tree, renders it as a collapsible outline, jumps
+to the source line behind any node, and -- when `polyview` is running --
+talks to its Unix-socket bus (`~/.cache/cad/polyview.sock`) to toggle
+structures live and follow polyview's selection back to source. No socket
+open? Everything still works: toggling falls back to the same cmd-inbox
+file `cad polyview`'s window itself polls, and the header just reads
+`bus: off`.
 
 ## Loading
 
@@ -60,8 +62,21 @@ Buffer-local, active only in the `cadsteps`-filetype sidebar buffer:
 | `za`   | Collapse/expand the node under the cursor           |
 | `r`    | Refetch and re-render                               |
 | `q`    | Close the sidebar window                            |
+| `t`    | Toggle the node's structure in polyview (socket when connected, else the cmd-inbox file) |
+| `a`    | Toggle auto-follow: jump the sidebar to whatever polyview selects, live (default off) |
+| `gs`   | Jump to polyview's last selection on demand, regardless of auto-follow |
 
 Nodes that didn't run (`ran == false`) are dimmed (`Comment`); a node
 that raised is highlighted (`DiagnosticError`) -- `cad steps` returns a
 partial tree even when `build()` raised partway through, and that partial
 tree, error and all, is what renders.
+
+## The polyview bus
+
+The header's second line, `bus: off|connected|down`, tracks the socket
+connection: `off` until the first successful connect (polyview not
+running yet, or never has been this session), `connected` while live,
+`down` after a connected session drops (polyview quit) -- reconnection is
+automatic, with backoff while there's nothing to connect to. A `scene`
+event (polyview live-reloaded the part) marks the sidebar `[stale]`
+rather than auto-refreshing, since a rebuild can be slow; `r` clears it.
