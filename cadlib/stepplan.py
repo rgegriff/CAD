@@ -140,18 +140,38 @@ def _step_chain(
     instead of `"cut"`).
 
     `known_locals` is every name `plan_function`'s own function ever
-    assigns -- the one set that reliably excludes `cq` (an import is never
-    an assignment target) while including the accumulator and every
-    operand, so it holds even in the degenerate case where `accumulator`
-    itself resolves to a module alias (a `build()` with no self-op
-    rebinding at all, whose sole `return` is a single freshly-constructed
-    chain -- `_find_accumulator`'s return-name fallback has no rebinding
-    to anchor on, so it just names whatever the return's own chain hangs
-    from). Only when the root is neither a member of this set nor a
-    `helper()`-style call base is it treated as a fresh construction and
-    stripped -- matching `_chain_info`'s own scope, since operand values
-    essentially never chain directly off another already-named local
-    either.
+    assigns, PLUS its parameters -- the one set that reliably excludes `cq`
+    (an import is never an assignment target, and never a parameter name in
+    ordinary code) while including the accumulator and every operand, so it
+    holds even in the degenerate case where `accumulator` itself resolves
+    to a module alias (a `build()` with no self-op rebinding at all, whose
+    sole `return` is a single freshly-constructed chain -- `_find_accumulator`'s
+    return-name fallback has no rebinding to anchor on, so it just names
+    whatever the return's own chain hangs from). Only when the root is
+    neither a member of this set nor a `helper()`-style call base is it
+    treated as a fresh construction and stripped -- matching `_chain_info`'s
+    own scope, since operand values essentially never chain directly off
+    another already-named local either.
+
+    Parameters count as locals for exactly the same reason assigned names
+    do: a parameter is a binding this function owns, and Python scoping
+    makes it one -- `def helper(obj): return obj.translate(...)` treats
+    `obj.translate(...)` as an op on a local object, not a fresh
+    construction, regardless of whether `obj` is ever reassigned. This
+    holds even in the shadowing case: a parameter named the same as a
+    module alias (`def build(cq): return cq.Workplane("XY")`) shadows the
+    alias inside the function body exactly as Python's own name resolution
+    would, so `known_locals` correctly contains `"cq"` here and the chain
+    is classified as a self-op on the parameter -- `op` comes back
+    `"Workplane"` (and in a longer chain, `chain` keeps a leading
+    `"Workplane"` link that the "fresh construction" branch would otherwise
+    have stripped). This is accepted, not a bug: special-casing names that
+    merely *look like* a module alias would misclassify a genuinely
+    shadowed parameter, and this function has no way to tell "shadows an
+    alias" from "just also a local" apart -- nor should it need to, since
+    both really are one from here. See
+    `test_parameter_shadowing_module_alias_is_treated_as_local` in
+    `test_stepplan.py`, which pins this exact behavior.
     """
     full = _chain_methods(value)
     root = _root_expr(value)

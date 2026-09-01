@@ -322,3 +322,20 @@ def test_real_in_donor_frame_keeps_translate():
                          func="in_donor_frame")
     ret = [n for n in walk(root) if n.name == "return"][0]
     assert ret.op is not None
+
+
+def test_parameter_shadowing_module_alias_is_treated_as_local():
+    # Pins the accepted consequence of the known_locals fix (controller
+    # ruling, round 1 review): a parameter named the same as a module
+    # alias shadows it inside the function body, per ordinary Python
+    # scoping -- `known_locals` has no way (and no need) to tell "shadows
+    # an alias" apart from "just also a local", so the chain is classified
+    # as a self-op on the parameter, same as any other rebound local. `op`
+    # comes back "Workplane" instead of None -- this is intentional, not a
+    # bug; see the `known_locals` paragraph in `_step_chain`'s docstring.
+    root = plan("""
+        def build(cq):
+            return cq.Workplane("XY")
+    """, func="build")
+    ret = [n for n in walk(root) if n.name == "return"][0]
+    assert ret.op == "Workplane"
