@@ -76,7 +76,16 @@ def iter_paths(root: StepNode) -> Iterator[tuple["StepNode", str]]:
 
 
 def ps_name(path: str) -> str:
-    """polyscope structure name for a node path ('#' is rejected there)."""
+    """polyscope structure name for a node path ('#' is rejected there).
+
+    '#' is ImGui's hidden-label suffix separator (`label##id` displays as
+    "label" but stays a unique widget id) -- that's why polyscope rejects
+    it in a structure name, and why this sanitizes it to '_'. GROUP names
+    keep '#' verbatim -- only structure names are sanitized through this
+    function; `polyview._apply_scene` depends on that asymmetry (it passes
+    a node's raw path straight to `ps.create_group`, but a node's `ps_name`
+    only ever reaches `ps.register_surface_mesh`).
+    """
     return path.replace("#", "_")
 
 
