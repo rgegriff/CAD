@@ -48,6 +48,38 @@ def walk(node: StepNode) -> Iterator[StepNode]:
         yield from walk(c)
 
 
+def iter_paths(root: StepNode) -> Iterator[tuple["StepNode", str]]:
+    """Depth-first (node, path) pairs; '/'-joined, '#i' on repeated
+    sibling names so paths are unique. The canonical node identifier
+    shared by cad steps --json, compose_steps, and polyview."""
+    def segments(children):
+        counts: dict[str, int] = {}
+        for c in children:
+            counts[c.name] = counts.get(c.name, 0) + 1
+        seen: dict[str, int] = {}
+        out = {}
+        for c in children:
+            if counts[c.name] > 1:
+                out[id(c)] = f"{c.name}#{seen.get(c.name, 0)}"
+                seen[c.name] = seen.get(c.name, 0) + 1
+            else:
+                out[id(c)] = c.name
+        return out
+
+    def rec(node, path):
+        yield node, path
+        segs = segments(node.children)
+        for c in node.children:
+            yield from rec(c, f"{path}/{segs[id(c)]}")
+
+    yield from rec(root, root.name)
+
+
+def ps_name(path: str) -> str:
+    """polyscope structure name for a node path ('#' is rejected there)."""
+    return path.replace("#", "_")
+
+
 def _chain_methods(expr: ast.expr) -> list[str]:
     """Method names of a fluent chain, outermost-last -> return in call order."""
     names = []
@@ -426,6 +458,19 @@ def plan_function(source: str, *, file: str = "<str>", func: str = "build") -> S
         and len(stmt.targets) == 1
         and isinstance(stmt.targets[0], ast.Name)
     }
+    # A parameter is never an `ast.Assign` target, so without this it reads
+    # as a "fresh construction" root to `_step_chain` -- `def helper(obj):
+    # return obj.translate(...)` loses its `translate` op, since `obj` is
+    # never reassigned locally (see `parts/ikea_lack/sections.py::
+    # in_donor_frame`, the real-world repro: `return obj.translate(...)`
+    # where `obj` is a parameter).
+    assigned_names |= {a.arg for a in fn.args.posonlyargs}
+    assigned_names |= {a.arg for a in fn.args.args}
+    assigned_names |= {a.arg for a in fn.args.kwonlyargs}
+    if fn.args.vararg is not None:
+        assigned_names.add(fn.args.vararg.arg)
+    if fn.args.kwarg is not None:
+        assigned_names.add(fn.args.kwarg.arg)
 
     top_level: list[tuple[StepNode, ast.expr]] = []
     operand_defs: dict[str, tuple[StepNode, ast.expr]] = {}

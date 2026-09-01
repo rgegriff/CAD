@@ -1,7 +1,7 @@
 """cadlib/test_stepplan.py — table tests over source snippets. No cadquery."""
 import textwrap
 
-from cadlib.stepplan import plan_function, walk
+from cadlib.stepplan import iter_paths, plan_function, ps_name, walk
 
 
 def plan(src, **kw):
@@ -281,3 +281,44 @@ def test_top_level_comprehension_is_a_loop():
     (xs,) = [n for n in loops if n.name == "xs"]
     assert xs.children == []          # statically childless, same as any loop
     assert not any(n.name == "_hole" for n in walk(root))
+
+
+def test_iter_paths_matches_scene_segment_scheme():
+    root = plan("""
+        def build():
+            body = post()
+            cyl = mk()
+            body = body.cut(cyl)
+            return body
+    """)
+    paths = {n.name: p for n, p in iter_paths(root)}
+    assert paths["build"] == "build"
+    assert paths["cyl"].startswith("build/") and paths["cyl"].endswith("/cyl")
+    # the two `body` trunk steps get distinct #i-suffixed segments
+    body_paths = [p for n, p in iter_paths(root) if n.name == "body"]
+    assert len(body_paths) == len(set(body_paths)) == 2
+    assert any("#" in p for p in body_paths)
+
+
+def test_ps_name_scrubs_hash():
+    assert ps_name("build/body#0/cyl") == "build/body_0/cyl"
+    assert ps_name("build") == "build"
+
+
+def test_return_of_parameter_keeps_its_op():
+    # the parked known_locals defect: a param never reassigned locally
+    root = plan("""
+        def helper(obj, family):
+            r = family
+            return obj.translate((1, 0, 0))
+    """, func="helper")
+    ret = [n for n in walk(root) if n.name == "return"][0]
+    assert ret.op == "translate"
+
+
+def test_real_in_donor_frame_keeps_translate():
+    src = open("parts/ikea_lack/sections.py").read()
+    root = plan_function(src, file="parts/ikea_lack/sections.py",
+                         func="in_donor_frame")
+    ret = [n for n in walk(root) if n.name == "return"][0]
+    assert ret.op is not None
