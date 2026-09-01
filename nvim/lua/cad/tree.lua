@@ -65,6 +65,21 @@ local function flatten(node, depth, out)
   end
 end
 
+-- Depth-first walk of the FULL tree, collapsed or not, filling `into` with
+-- every `node.ps_name -> node` pair. Deliberately independent of
+-- `flatten`'s visible-rows walk: `by_ps_name` backs `gs`/auto-follow, which
+-- must resolve a selection anywhere in the tree, including a node whose
+-- ancestor is currently collapsed -- a selection made in polyview obviously
+-- doesn't care whether the sidebar happens to have that branch folded.
+local function fill_by_ps_name(node, into)
+  if node.ps_name then
+    into[node.ps_name] = node
+  end
+  for _, child in ipairs(node.children or {}) do
+    fill_by_ps_name(child, into)
+  end
+end
+
 -- The exception's own summary line ("RuntimeError: boom") is the LAST
 -- line of a `traceback.format_exc()` string, not the first (that's always
 -- the uninformative "Traceback (most recent call last):") -- same
@@ -153,10 +168,24 @@ local function setup_keymaps(buf)
   map(buf, "t", function()
     local node = M.node_at_cursor()
     if not node then return end
+    if not node.has_shape then
+      -- No structure for this node in polyview -- it never registered
+      -- one (a plain intermediate binding, not a step whose value made
+      -- it into the scene). Nothing to send; a toggle would just be
+      -- silently ignored on the other end.
+      vim.notify("no structure for this node — polyview shows only shape-bearing nodes")
+      return
+    end
     local want = not M.enabled[node.ps_name]
     local cmd = { cmd = "toggle", name = node.ps_name, enabled = want }
     if not require("cad.bus").send(cmd) then
       local inbox = vim.fn.expand("~/.cache/cad/polyview_cmd.json")
+      local ok = pcall(vim.fn.mkdir, vim.fn.fnamemodify(inbox, ":h"), "p")
+      if not ok then
+        vim.notify("cad.nvim: couldn't create " .. vim.fn.fnamemodify(inbox, ":h"),
+          vim.log.levels.ERROR)
+        return
+      end
       vim.fn.writefile({ vim.json.encode({ cmd }) }, inbox) -- file holds a LIST
     end
     M.enabled[node.ps_name] = want -- optimistic; state event corrects
@@ -181,6 +210,12 @@ local function setup_keymaps(buf)
     local node = M.by_ps_name[sel.structure]
     if node then
       M.jump(node)
+    else
+      -- `by_ps_name` is now a full-tree walk (see `fill_by_ps_name`), so a
+      -- miss here means the selection genuinely isn't IN this tree -- a
+      -- stale sidebar (`r` refetches), or a different `--steps --depth`
+      -- than what polyview is running with (see nvim/README.md).
+      vim.notify("selection not in tree — refresh?")
     end
   end)
 end
@@ -201,7 +236,7 @@ function M.render()
 
   local part = (M.nodes and M.nodes.part) or "?"
   table.insert(lines, "cad: " .. part)
-  table.insert(lines, "bus: " .. M.bus_status)
+  table.insert(lines, "bus: " .. M.bus_status .. (M.follow and "  [follow]" or ""))
   table.insert(lines, M.stale and "[stale]" or "")
   if M.nodes and M.nodes.unmatched and M.nodes.unmatched > 0 then
     table.insert(lines, M.nodes.unmatched .. " shape(s) unmatched to a plan node")
@@ -211,6 +246,10 @@ function M.render()
   local rows = {}
   if M.nodes and M.nodes.root then
     flatten(M.nodes.root, 0, rows)
+    -- Full walk, independent of the visible-rows walk above: a collapsed
+    -- subtree must still resolve through `gs`/auto-follow (see
+    -- `fill_by_ps_name`'s own comment).
+    fill_by_ps_name(M.nodes.root, M.by_ps_name)
   end
 
   local highlights = {} -- {1-based line, hl_group}
@@ -224,13 +263,18 @@ function M.render()
       marker = "  "
     end
     local indent = string.rep("  ", depth)
-    table.insert(lines, indent .. marker .. node_label(node) .. "  :" .. node.lineno)
+    -- On/off glyph for shape-bearing nodes only: `has_shape == false`
+    -- nodes have nothing in polyview to toggle (see `t`'s own guard), so
+    -- giving them a glyph would just be a lie. `M.enabled` is keyed by
+    -- `ps_name` and defaults absent -> off, same convention `t` uses.
+    local glyph = ""
+    if node.has_shape then
+      glyph = (M.enabled[node.ps_name] and "● " or "○ ")
+    end
+    table.insert(lines, indent .. marker .. glyph .. node_label(node) .. "  :" .. node.lineno)
 
     local lineno = #lines
     M.by_extmark[lineno] = node
-    if node.ps_name then
-      M.by_ps_name[node.ps_name] = node
-    end
     if present(node.error) then
       table.insert(highlights, { lineno, "DiagnosticError" })
     elseif node.ran == false then

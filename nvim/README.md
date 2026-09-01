@@ -80,3 +80,21 @@ running yet, or never has been this session), `connected` while live,
 automatic, with backoff while there's nothing to connect to. A `scene`
 event (polyview live-reloaded the part) marks the sidebar `[stale]`
 rather than auto-refreshing, since a rebuild can be slow; `r` clears it.
+
+**`polyview` must be running `--steps`, with the same `--depth` as the
+sidebar's `depth` option (default 1), for `t`/`gs`/auto-follow to resolve
+anything.** Both sides compute a node's `ps_name` from `cadlib.stepplan`'s
+`iter_paths`/`ps_name`, but only over whatever tree each side actually
+built: `build()`'s plain scene (no `--steps`) never registers per-node
+structures at all, and a depth mismatch means the two trees don't even
+have the same set of paths -- either way, `t` reports "no structure for
+this node", `gs`/auto-follow silently miss (with a notification on `gs`),
+and the on/off glyph never lights up. Match them, e.g.:
+
+```bash
+cad polyview some.part --steps --depth 1
+```
+
+```lua
+require("cad").setup({ depth = 1 })   -- default; only needed if you changed it
+```
