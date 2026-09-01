@@ -4,7 +4,7 @@
 -- polyview socket and one nvim session talking to it -- `tree.lua`'s `t`/
 -- `gs` keymaps reach into `M.connected`/`M.last_selection` directly rather
 -- than threading a client instance around.
-local M = { pipe = nil, connected = false, last_selection = nil, _n = 0 }
+local M = { pipe = nil, connected = false, last_selection = nil, _n = 0, _gen = 0 }
 
 -- Accumulate `chunk` onto `state.buf` and peel off complete '\n'-terminated
 -- lines one at a time (ndjson: exactly one JSON object per line, per the
@@ -42,25 +42,60 @@ end
 -- bound to it reads "bus: off" (its own separate default, never touched by
 -- this module) until the very first connection ever lands, rather than
 -- flickering through "down" on every failed retry before polyview starts.
+--
+-- Idempotent / de-duped: this is a repo-resident dev plugin, so `:Lazy
+-- reload` (or simply re-running `setup()`) is a real path to calling
+-- `connect()` more than once while a previous chain is still alive or
+-- mid-backoff -- without a guard, that produces orphaned live uv handles
+-- and double-dispatches every event once the socket appears. Every call
+-- bumps `M._gen` and captures it as `gen`; every callback belonging to
+-- this chain (the connect callback, the read callback, and the deferred
+-- retries that recurse back into `M.connect`) checks `gen == M._gen`
+-- before touching shared state (`M.pipe`/`M.connected`/`M._n`) or invoking
+-- a handler -- a chain whose generation has been superseded just closes
+-- its pipe (if any) and quietly stops, instead of racing the new one. A
+-- currently-live pipe from an older generation is closed immediately,
+-- right here; one that's still mid-connect or mid-backoff has no live
+-- pipe to close yet and simply self-invalidates the moment its own
+-- callback next fires.
 function M.connect(sock_path, handlers)
+  M._gen = M._gen + 1
+  local gen = M._gen
+  if M.pipe then
+    pcall(function() M.pipe:close() end)
+  end
+  M.pipe, M.connected, M._n = nil, false, 0
+
   local state = { buf = "" }
   local pipe = vim.uv.new_pipe(false)
   pipe:connect(sock_path, function(err)
+    if gen ~= M._gen then
+      pcall(function() pipe:close() end)
+      return
+    end
     if err then
       pipe:close()
       M._n = M._n + 1
       local delay = math.min(30000, 1000 * 2 ^ M._n)
-      vim.defer_fn(function() M.connect(sock_path, handlers) end, delay)
+      vim.defer_fn(function()
+        if gen == M._gen then M.connect(sock_path, handlers) end
+      end, delay)
       return
     end
     M.pipe, M.connected, M._n = pipe, true, 0
     vim.schedule(function() handlers.on_status("connected") end)
     pipe:read_start(function(rerr, chunk)
+      if gen ~= M._gen then
+        pcall(function() pipe:close() end)
+        return
+      end
       if rerr or not chunk then                  -- closed: back to reconnect loop
         M.connected, M.pipe = false, nil
         pipe:close()
         vim.schedule(function() handlers.on_status("down") end)
-        vim.defer_fn(function() M.connect(sock_path, handlers) end, 1000)
+        vim.defer_fn(function()
+          if gen == M._gen then M.connect(sock_path, handlers) end
+        end, 1000)
         return
       end
       dispatch(handlers, chunk, state)

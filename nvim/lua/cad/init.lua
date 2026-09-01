@@ -39,6 +39,18 @@ local function resolve_part(arg)
   return require("cad.steps").infer_part(vim.api.nvim_buf_get_name(0))
 end
 
+-- `vim.json.decode` renders a JSON `null` as the `vim.NIL` sentinel, not
+-- Lua `nil` -- same reason tree.lua carries its own `present()` (nullable
+-- fields there: `node.callee`, `error`). `state`'s `structures` map is
+-- nullable in the schema even though today's producer always sends `{}`;
+-- a bare `if ev.structures then` would be true for `vim.NIL` too and
+-- assign that sentinel straight into `tree.enabled`, which then crashes
+-- `t`'s `M.enabled[node.ps_name]` lookup. Duplicated here rather than
+-- exported from tree.lua to keep that helper file-local.
+local function present(v)
+  return v ~= nil and v ~= vim.NIL
+end
+
 -- Wires polyview's socket bus into the sidebar: `state` events replace
 -- `tree.enabled` wholesale (it's always the FULL current structure map, not
 -- a delta) and re-render so `t`'s optimistic flip gets corrected if it
@@ -52,7 +64,7 @@ end
 -- transition as any other socket close.
 local function on_bus_event(tree, ev)
   if ev.event == "state" then
-    if ev.structures then
+    if present(ev.structures) then
       tree.enabled = ev.structures
     end
     tree.render()
