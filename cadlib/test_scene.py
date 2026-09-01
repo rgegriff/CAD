@@ -335,3 +335,28 @@ def test_slug_scrubs_hash_and_slash():
     assert _slug("build/body#1/fin") == "build_body_1_fin"
     assert "#" not in _slug("body#1")
     assert "/" not in _slug("a/b")
+
+
+def test_compose_steps_names_unchanged_by_stepplan_hoist(tmp_path):
+    # pin one concrete naming case across the refactor
+    import importlib.util
+    import sys
+    import textwrap
+    from cadlib.scene import compose_steps
+    from cadlib.steps import capture_module
+
+    f = tmp_path / "hoistpart.py"
+    f.write_text(textwrap.dedent("""
+        import cadquery as cq
+
+        def build(p=None):
+            body = cq.Workplane("XY").box(10, 10, 2)
+            body = body.union(cq.Workplane("XY").box(2, 2, 6))
+            return body
+    """))
+    spec = importlib.util.spec_from_file_location("hoistpart", f)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["hoistpart"] = mod
+    spec.loader.exec_module(mod)
+    names = [e.name for e in compose_steps(capture_module(mod), tol=0.5)]
+    assert any("#" in n for n in names)           # repeated `body` suffixed

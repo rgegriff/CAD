@@ -64,7 +64,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from cadlib.stepplan import StepNode, plan_function, walk
+from cadlib import stepplan
+from cadlib.stepplan import StepNode, iter_paths, plan_function, walk
 
 
 @dataclass
@@ -607,14 +608,24 @@ def format_tree(res: CaptureResult) -> str:
     return "\n".join(lines)
 
 
-def _node_dict(node: StepNode) -> dict[str, Any]:
+def _node_dict(node: StepNode, paths: dict[int, str]) -> dict[str, Any]:
     """`StepNode` as a JSON-safe dict: `shape` (a live cadquery object, not
     serializable and not wanted over the wire) becomes `has_shape`;
     everything else roundtrips as-is. `ran` is `has_shape`'s companion --
     see `_node_label` -- a consumer wanting the same "(not executed)" truth
-    this module's own tree view uses needs both, not `has_shape` alone."""
+    this module's own tree view uses needs both, not `has_shape` alone.
+
+    `paths` is `id(node) -> path` from a single `stepplan.iter_paths(root)`
+    walk (computed once by `to_json`) -- `path` and `ps_name` are the same
+    identifier `compose_steps` uses for a scene element's `name` and
+    polyview uses to register a structure, so a JSON node can be addressed
+    by an external consumer (e.g. an nvim hook) the same way those already
+    do."""
+    path = paths[id(node)]
     return {
         "name": node.name,
+        "path": path,
+        "ps_name": stepplan.ps_name(path),
         "op": node.op,
         "kind": node.kind,
         "file": node.file,
@@ -625,7 +636,7 @@ def _node_dict(node: StepNode) -> dict[str, Any]:
         "has_shape": node.shape is not None,
         "ran": node.ran,
         "error": node.error,
-        "children": [_node_dict(c) for c in node.children],
+        "children": [_node_dict(c, paths) for c in node.children],
     }
 
 
@@ -640,9 +651,10 @@ def to_json(res: CaptureResult) -> dict[str, Any]:
     `res.part` stays `None` there and this falls back to the next best
     identifier available.
     """
+    paths = dict((id(n), p) for n, p in iter_paths(res.root))
     return {
         "part": res.part or res.root.name,
-        "root": _node_dict(res.root),
+        "root": _node_dict(res.root, paths),
         "unmatched": res.unmatched,
         "error": res.error,
     }

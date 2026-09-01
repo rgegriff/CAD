@@ -59,6 +59,7 @@ from pathlib import Path
 import numpy as np
 
 from cadlib import scene as scenelib
+from cadlib.stepplan import ps_name as _ps_name
 
 # Agent/automation bridge: the window dumps its state here about once a
 # second, and drains commands dropped into the inbox. This is what lets
@@ -188,16 +189,6 @@ def _build_scene(mod, components: bool, heatmap: bool, tol: float,
                 F=np.asarray(m.faces), color=color, alpha=0.9,
             ))
     return scene
-
-
-def _ps_name(name: str) -> str:
-    """Polyscope rejects '#' in structure names (it's ImGui's hidden-label-
-    suffix separator) — steps-mode paths use `name#i` to disambiguate
-    repeated sibling names (see scene.compose_steps/_path_segments), so
-    swap it out on the way to the registry. Group names are unaffected:
-    polyscope's group registry accepts '#' fine, so group paths (the
-    `group` dict key) are used verbatim."""
-    return name.replace("#", "_")
 
 
 def _apply_scene(ps, scene: list[dict], prev_names: list[str] = ()) -> list[str]:

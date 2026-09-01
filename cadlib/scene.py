@@ -26,6 +26,7 @@ import cadquery as cq
 import numpy as np
 
 from cadlib.meshops import _stl_as_trimesh
+from cadlib.stepplan import iter_paths
 
 GOLD = (0.88, 0.75, 0.25)
 GREY = (0.78, 0.78, 0.80)
@@ -178,25 +179,6 @@ def build_scene(part_name: str, mode: str, t: float | None = None,
     raise SceneError(f"unknown scene mode: {mode!r}")
 
 
-def _path_segments(children: list) -> dict[int, str]:
-    """`id(child) -> path segment` for one node's children: a bare name,
-    unless it repeats among siblings, in which case every occurrence of
-    that name gets a running `f"{name}#{i}"` suffix (0-based, in sibling
-    order) so sibling paths stay unique -- the common case is a trunk
-    variable rebound step after step (`body`, `body`, `body`, ...)."""
-    groups: dict[str, list] = {}
-    for child in children:
-        groups.setdefault(child.name, []).append(child)
-    segments: dict[int, str] = {}
-    for name, nodes in groups.items():
-        if len(nodes) == 1:
-            segments[id(nodes[0])] = name
-        else:
-            for i, node in enumerate(nodes):
-                segments[id(node)] = f"{name}#{i}"
-    return segments
-
-
 def compose_steps(res, tol: float) -> list[SceneElement]:
     """Compose a captured feature tree (`res`: a `steps.CaptureResult`,
     duck-typed as `res.root`/`res.unmatched` -- this module never imports
@@ -218,7 +200,7 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
     at least one level under the root function's own name). A name
     repeated among siblings -- the trunk variable rebound step after step
     -- gets a running `#i` suffix so paths stay unique; see
-    `_path_segments`.
+    `cadlib.stepplan.iter_paths`.
 
     A "trunk" node is a `step`/`call`-kind node that is a direct child of
     a `root` or `call` node -- i.e. an accumulator's own rebinding
@@ -264,11 +246,14 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
     last_trunk_id = id(root_trunk[-1]) if root_trunk else None
     no_root_trunk = last_trunk_id is None
 
+    paths = dict((id(n), p) for n, p in iter_paths(res.root))
+
     elements: list[SceneElement] = []
     palette_idx = 0
 
-    def walk(node, path: str, parent_kind: str, group: str | None) -> None:
+    def walk(node, parent_kind: str, group: str | None) -> None:
         nonlocal palette_idx
+        path = paths[id(node)]
         shape = node.shape
         val = shape.val() if isinstance(shape, cq.Workplane) else shape
         tessellatable = shape is not None and isinstance(val, cq.Shape)
@@ -289,9 +274,8 @@ def compose_steps(res, tol: float) -> list[SceneElement]:
                 verts=verts, faces=faces, color=color, alpha=alpha,
                 enabled=enabled, group=group,
             ))
-        segments = _path_segments(node.children)
         for child in node.children:
-            walk(child, f"{path}/{segments[id(child)]}", node.kind, path)
+            walk(child, node.kind, path)
 
-    walk(res.root, res.root.name, "", None)
+    walk(res.root, "", None)
     return elements

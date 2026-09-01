@@ -430,3 +430,40 @@ def test_to_json_part_key_carries_the_part_name():
     from cadlib.steps import capture, to_json
     res = capture("ikea_lack.cornerpart_w_hinge", depth=0)
     assert to_json(res)["part"] == "ikea_lack.cornerpart_w_hinge"
+
+
+def test_to_json_nodes_carry_path_and_ps_name(tmp_path):
+    from cadlib.steps import to_json
+    res = capture_module(load_fixture(tmp_path, name="fixpath"))
+    d = to_json(res)
+
+    def collect(node, out):
+        out.append(node)
+        for c in node["children"]:
+            collect(c, out)
+        return out
+
+    nodes = collect(d["root"], [])
+    assert all("path" in n and "ps_name" in n for n in nodes)
+    assert d["root"]["path"] == "build"
+    assert all("#" not in n["ps_name"] for n in nodes)
+    paths = [n["path"] for n in nodes]
+    assert len(paths) == len(set(paths))          # unique
+
+
+def test_json_paths_join_with_compose_steps_names(tmp_path):
+    from cadlib.scene import compose_steps
+    from cadlib.steps import to_json
+    res = capture_module(load_fixture(tmp_path, name="fixjoin"))
+    els = compose_steps(res, tol=0.5)
+    d = to_json(res)
+
+    def collect(node, out):
+        out.append(node)
+        for c in node["children"]:
+            collect(c, out)
+        return out
+
+    json_paths = {n["path"] for n in collect(d["root"], [])}
+    # THE JOINING INVARIANT: every scene element's name is a json path
+    assert {e.name for e in els} <= json_paths
