@@ -59,6 +59,7 @@ from pathlib import Path
 import numpy as np
 
 from cadlib import scene as scenelib
+from cadlib.bus import Bus, BusBusy
 from cadlib.stepplan import ps_name as _ps_name
 
 # Agent/automation bridge: the window dumps its state here about once a
@@ -68,6 +69,9 @@ STATE_DIR = Path.home() / ".cache" / "cad"
 STATE_FILE = STATE_DIR / "polyview_state.json"
 CMD_FILE = STATE_DIR / "polyview_cmd.json"
 VIEWS_FILE = STATE_DIR / "polyview_views.json"    # named camera bookmarks
+# Live socket for the nvim plugin (cadlib/bus.py): same-process command
+# dispatch + pushed events (hello/selection/scene/state/bye), no polling.
+SOCK_FILE = STATE_DIR / "polyview.sock"
 
 RED = (0.90, 0.20, 0.16)
 BLUE = (0.16, 0.42, 0.90)
@@ -264,7 +268,31 @@ def _save_views(part: str, views: dict) -> None:
     VIEWS_FILE.write_text(json.dumps(allviews, indent=1))
 
 
-def _write_state(ps, part: str, names: list[str], ui: dict | None = None) -> None:
+def _read_selection(ps) -> dict | None:
+    """Current polyscope selection as {"structure", "index", "position"}, or
+    None if nothing is selected. Shared by `_write_state` (the 0.5s dump/
+    broadcast) and `watch()`'s per-frame selection-changed check, so the
+    bus's "selection" event and the state payload's "selection" key are
+    always built from the same fields."""
+    try:
+        if not ps.have_selection():
+            return None
+        sel = ps.get_selection()
+        pos = getattr(sel, "position", None)
+        return {
+            "structure": getattr(sel, "structure_name", str(sel)),
+            "index": getattr(sel, "local_index", None),
+            "position": None if pos is None else [round(float(v), 4) for v in pos],
+        }
+    except Exception:
+        return None
+
+
+def _write_state(ps, part: str, names: list[str], ui: dict | None = None) -> dict:
+    """Build the state payload, write it to STATE_FILE, and return it — the
+    return value is what `watch()` broadcasts as the bus's "state" event
+    (same dict, no recomputation), so late-connecting clients sync their
+    structure list from its "structures" map."""
     state: dict = {"part": part, "t": time.time(), "structures": {}}
     for n in names:
         try:
@@ -275,17 +303,9 @@ def _write_state(ps, part: str, names: list[str], ui: dict | None = None) -> Non
         state["view"] = json.loads(ps.get_view_as_json())
     except Exception:
         pass
-    try:
-        if ps.have_selection():
-            sel = ps.get_selection()
-            pos = getattr(sel, "position", None)
-            state["selection"] = {
-                "structure": getattr(sel, "structure_name", str(sel)),
-                "index": getattr(sel, "local_index", None),
-                "position": None if pos is None else [round(float(v), 4) for v in pos],
-            }
-    except Exception:
-        pass
+    sel = _read_selection(ps)
+    if sel is not None:
+        state["selection"] = sel
     if ui:
         a, b = ui.get("measure_A"), ui.get("measure_B")
         if a is not None or b is not None:
@@ -301,25 +321,20 @@ def _write_state(ps, part: str, names: list[str], ui: dict | None = None) -> Non
             state["measure"] = m
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps(state, indent=1))
+    return state
 
 
-def _handle_commands(ps, part: str, views: dict, ui: dict) -> None:
-    """Drain the inbox: [{"cmd": "screenshot", "path": ...},
+def _dispatch_commands(ps, part: str, views: dict, ui: dict, cmds: list[dict]) -> None:
+    """Apply a batch of already-parsed commands, one at a time, from either
+    source — the file inbox (`_handle_commands`) or the bus (`watch()`'s
+    per-frame `bus.poll()`): [{"cmd": "screenshot", "path": ...},
     {"cmd": "toggle", "name": ..., "enabled": bool},
     {"cmd": "set_view", "view": {...}},
     {"cmd": "save_view", "name": ...}, {"cmd": "goto_view", "name": ...},
     {"cmd": "measure", "A": [x,y,z], "B": [x,y,z]} (either end optional),
-    {"cmd": "measure_clear"}]."""
-    if not CMD_FILE.exists():
-        return
-    try:
-        cmds = json.loads(CMD_FILE.read_text())
-    except Exception:
-        traceback.print_exc()
-        return
-    finally:
-        CMD_FILE.unlink(missing_ok=True)
-    for c in cmds if isinstance(cmds, list) else [cmds]:
+    {"cmd": "measure_clear"}]. A bad command is logged and skipped — the
+    rest of the batch still runs."""
+    for c in cmds:
         try:
             if c["cmd"] == "screenshot":
                 ps.screenshot(c["path"], transparent_bg=False)
@@ -344,6 +359,21 @@ def _handle_commands(ps, part: str, views: dict, ui: dict) -> None:
                 _sync_measure_markers(ps, ui)
         except Exception:
             traceback.print_exc()
+
+
+def _handle_commands(ps, part: str, views: dict, ui: dict) -> None:
+    """Drain the file inbox (see `_dispatch_commands` for the command
+    shapes) and hand the parsed batch to the shared dispatcher."""
+    if not CMD_FILE.exists():
+        return
+    try:
+        cmds = json.loads(CMD_FILE.read_text())
+    except Exception:
+        traceback.print_exc()
+        return
+    finally:
+        CMD_FILE.unlink(missing_ok=True)
+    _dispatch_commands(ps, part, views, ui, cmds if isinstance(cmds, list) else [cmds])
 
 
 def _views_ui(ps, psim, part: str, views: dict, ui: dict) -> None:
@@ -500,10 +530,19 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
                                           steps_depth=steps_depth))
     print(f"built {name} in {time.time() - t0:.1f}s")
 
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        bus = Bus(SOCK_FILE)
+    except BusBusy:
+        print("bus: another polyview owns the socket — running without one")
+        bus = None
+    else:
+        bus.broadcast({"event": "hello", "part": name, "names": names})
+
     views = _load_views(name)
     state = {"mtimes": snapshot(), "next_poll": 0.0, "names": names,
              "ui": {"name": ""}, "ui_error": False, "worker": None,
-             "mod": mod, "anim": None}
+             "mod": mod, "anim": None, "last_sel": None}
     if animate and steps_depth is None:
         # `--steps --animate` composes the feature tree, not animation() --
         # `_build_scene` already ignores `animate` once `steps_depth` is
@@ -537,6 +576,8 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
                 state["anim"]["controls"] = controls
                 for k, c in controls.items():
                     state["anim"]["values"].setdefault(k, c[2])
+            if bus is not None:
+                bus.broadcast({"event": "scene", "part": name, "names": state["names"]})
             print("scene refreshed")
         else:
             print(f"rebuild failed (exit {rc}) — keeping the previous scene")
@@ -551,13 +592,28 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
             if not state["ui_error"]:            # report once, keep running
                 state["ui_error"] = True
                 traceback.print_exc()
+
+        if bus is not None:
+            cmds = bus.poll()
+            if cmds:
+                _dispatch_commands(ps, name, views, state["ui"], cmds)
+
+        sel = _read_selection(ps)
+        sel_key = (sel["structure"], sel["index"]) if sel is not None else None
+        if sel_key != state["last_sel"]:
+            state["last_sel"] = sel_key
+            if sel is not None and bus is not None:
+                bus.broadcast({"event": "selection", **sel})
+
         now = time.time()
         if now < state["next_poll"]:
             _handle_commands(ps, name, views, state["ui"])
             return
         state["next_poll"] = now + 0.5
         _handle_commands(ps, name, views, state["ui"])
-        _write_state(ps, name, state["names"], state["ui"])
+        payload = _write_state(ps, name, state["names"], state["ui"])
+        if bus is not None:
+            bus.broadcast({"event": "state", **payload})
         cur = snapshot()
         if cur != state["mtimes"]:
             state["mtimes"] = cur
@@ -567,7 +623,11 @@ def watch(name: str, components=False, heatmap=False, diff=False, tol=0.1,
 
     ps.set_user_callback(on_frame)
     print("polyview open — save the part to refresh, close the window to exit")
-    ps.show()
+    try:
+        ps.show()
+    finally:
+        if bus is not None:
+            bus.close()
     scene_file.unlink(missing_ok=True)
     return 0
 

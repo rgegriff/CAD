@@ -2,9 +2,11 @@
 import json
 import socket
 
+import numpy as np
 import pytest
 
 from cadlib.bus import Bus, BusBusy
+from cadlib.polyview import _dispatch_commands
 
 
 def client(sock_path):
@@ -150,3 +152,107 @@ def test_close_is_idempotent_and_sends_bye(tmp_path):
         assert not p.exists()
     finally:
         c.close()
+
+
+# --- _dispatch_commands: Task 4's mechanical extraction from
+# `_handle_commands`'s per-command loop. Bus and file-inbox commands both
+# feed this same function, so it's tested here rather than a separate
+# polyview test module. GL paths (screenshot/toggle/set_view/save_view/
+# goto_view actually touching polyscope structures) are hand-verified in
+# Task 7 — these tests use a bare-bones fake `ps` covering just the surface
+# `_dispatch_commands` and `_sync_measure_markers` call.
+
+
+class _FakeMesh:
+    def __init__(self):
+        self.enabled = True
+
+    def set_enabled(self, v):
+        self.enabled = bool(v)
+
+
+class _FakePS:
+    """Just enough of polyscope's surface for `_dispatch_commands` to run
+    against: no GL, no window."""
+
+    def __init__(self):
+        self.screenshots = []
+        self.meshes = {"build/cyl": _FakeMesh()}
+        self.point_clouds = {}
+        self.curve_networks = {}
+
+    def screenshot(self, path, transparent_bg=False):
+        self.screenshots.append(path)
+
+    def get_surface_mesh(self, name):
+        return self.meshes[name]
+
+    def register_point_cloud(self, name, pts, **kw):
+        self.point_clouds[name] = np.asarray(pts)
+
+    def remove_point_cloud(self, name, error_if_absent=False):
+        self.point_clouds.pop(name, None)
+
+    def register_curve_network(self, name, pts, edges, **kw):
+        self.curve_networks[name] = (np.asarray(pts), np.asarray(edges))
+
+    def remove_curve_network(self, name, error_if_absent=False):
+        self.curve_networks.pop(name, None)
+
+
+def test_dispatch_commands_toggle():
+    ps = _FakePS()
+    _dispatch_commands(ps, "part", {}, {}, [
+        {"cmd": "toggle", "name": "build/cyl", "enabled": False},
+    ])
+    assert ps.meshes["build/cyl"].enabled is False
+
+
+def test_dispatch_commands_screenshot():
+    ps = _FakePS()
+    _dispatch_commands(ps, "part", {}, {}, [
+        {"cmd": "screenshot", "path": "/tmp/x.png"},
+    ])
+    assert ps.screenshots == ["/tmp/x.png"]
+
+
+def test_dispatch_commands_measure_then_clear():
+    ps = _FakePS()
+    ui: dict = {}
+    _dispatch_commands(ps, "part", {}, ui, [
+        {"cmd": "measure", "A": [1.0, 2.0, 3.0]},
+    ])
+    assert np.array_equal(ui["measure_A"], [1.0, 2.0, 3.0])
+    assert "measure" in ps.point_clouds        # _sync_measure_markers ran
+    assert "measure:line" not in ps.curve_networks   # only one end captured
+
+    _dispatch_commands(ps, "part", {}, ui, [
+        {"cmd": "measure", "B": [4.0, 5.0, 6.0]},
+    ])
+    assert "measure:line" in ps.curve_networks       # both ends now present
+
+    _dispatch_commands(ps, "part", {}, ui, [{"cmd": "measure_clear"}])
+    assert "measure_A" not in ui and "measure_B" not in ui
+    assert "measure" not in ps.point_clouds
+    assert "measure:line" not in ps.curve_networks
+
+
+def test_dispatch_commands_bad_command_does_not_stop_the_batch():
+    ps = _FakePS()
+    # first command is malformed (no "name") and would KeyError inside the
+    # try; the second, valid command in the same batch must still apply —
+    # this is the whole point of the per-command try/except in the loop.
+    _dispatch_commands(ps, "part", {}, {}, [
+        {"cmd": "toggle", "enabled": False},
+        {"cmd": "toggle", "name": "build/cyl", "enabled": False},
+    ])
+    assert ps.meshes["build/cyl"].enabled is False
+
+
+def test_dispatch_commands_accepts_a_list_like_bus_poll_returns():
+    # bus.poll() always returns list[dict]; this is the shape both callers
+    # (the bus and _handle_commands, after its own file-parse normalizes a
+    # bare dict into a one-item list) hand to the dispatcher.
+    ps = _FakePS()
+    _dispatch_commands(ps, "part", {}, {}, [])
+    assert ps.screenshots == []
